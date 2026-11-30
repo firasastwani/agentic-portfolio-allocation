@@ -36,3 +36,39 @@
    - A merged 11-phase roadmap.
 6. Marked unresolved points as [Q1]–[Q8] in section 24, each with a working assumption, to be confirmed with Firas.
 7. Committed to `main` and pushed, as instructed.
+
+## 2026-11-30 — Apply owner answers to Q1–Q8
+
+### Prompt
+
+Answers to the question form:
+
+| Question | Answer |
+| --- | --- |
+| Q1 scope | Thesis-to-trade primary; allocation later |
+| Q2 options | Long calls/puts + vertical debit spreads, no short premium |
+| Q3 storage | SQLite |
+| Q4 tool promotion | Auto-promote after tests; flag for later skim |
+| Q5 interface | Textual TUI |
+| Q6 data budget | $0, free sources only |
+| Q7a per-idea risk | 10% of account |
+| Q7b per-name cap | None |
+| Q8 exits | Scheduled checks that only notify, never trade |
+
+### Steps taken
+
+1. Recorded Q1, Q2, Q3 and Q5 as decisions in section 23 and removed their markers. They matched the working assumptions.
+2. Q4: changed tool promotion to automatic. Because nobody reviews a tool before use, added compensating controls (new section 10.4):
+   - core-library values take precedence;
+   - `unreviewed` labels on tickets;
+   - human-curated reference cases the agent cannot edit;
+   - mutation-testing and coverage thresholds;
+   - differential checks;
+   - runtime bounds checks with automatic demotion.
+
+   Renumbered later subsections (10.5–10.7).
+3. Q6: added section 13.5 on free data sources: Webull for prices and fundamentals, SEC EDGAR, FRED, a free second price source, and the transcript/analyst-note gap. The price cross-check now uses a tolerance that allows for delayed free quotes.
+4. Q7: set the hard limit to a maximum loss per idea of 10% of account equity, defined for options and for shares (8.5, 15). Removed the per-name cap; concentration now produces a non-blocking warning, and the critic must address it.
+5. Q8: added section 16.2, a scheduled, read-only exit-alert monitor with no LLM, no tickets and no orders, and no import of the execution gateway. Rules are generated from ticket exit plans. Also updated scope, the architecture diagram, records (`alert_rule`, `alert_event`), the human-written code list, tests, the roadmap (phase 5), and risks.
+6. Replaced the open questions with three follow-ups (alert channel, share-position loss definition, concentration warning threshold), each with a working default, plus implementation-time items.
+7. Committed to `main` and pushed.

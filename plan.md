@@ -1,6 +1,6 @@
 # Agentic Trading Thesis System — Plan (v2)
 
-This plan merges the original portfolio-allocation plan (v1 of this file) with the "Agentic Trading Thesis System" design brief. Where the two disagreed, this document records the resolution and the reason. Items marked **[Q#]** are working assumptions that need confirmation from the owner. They are listed in section 24.
+This plan merges the original portfolio-allocation plan (v1 of this file) with the "Agentic Trading Thesis System" design brief. Where the two disagreed, this document records the resolution and the reason. Owner decisions from the November 30, 2026 question round are recorded in section 23. Items still open are in section 24.
 
 Treat every market fact in this document (prices, earnings figures, dates) as unverified until it is re-checked against a primary source.
 
@@ -10,12 +10,12 @@ Treat every market fact in this document (prices, earnings figures, dates) as un
 - **Core goal:** Firas states an investment thesis in plain language. The system tests it, works out the best way to express it given his current portfolio, and produces a reviewable trade ticket. Only with his explicit approval does it place an order.
 - **What the system is not:** It does not generate alpha and does not make a thesis more likely to be right. It improves execution quality and protects against *process* mistakes: wrong instrument, overpaying for implied volatility, illiquid contracts, oversizing, FOMO, stale data, and unexamined counterevidence.
 - **Framing to preserve everywhere, including in the UI:** the thesis still has to be right. The system covers execution mistakes, not thesis mistakes.
-- **Secondary goal (later phase) [Q1]:** portfolio-level strategic allocation and rebalance proposals, carried over from plan v1 (section 21, phase 9).
+- **Secondary goal (later phase):** portfolio-level strategic allocation and rebalance proposals, carried over from plan v1 (section 21, phase 9).
 
 ## 2. Guiding principles
 
 - **Agentic interpretation, deterministic finance.** LLMs parse theses, research, argue, and explain. Code calculates prices, Greeks, volatility, sizing, limits, and orders. An LLM never produces a number that is used in a ticket without that number coming from a tool.
-- **Agent-written code is still code, but it is untrusted until proven.** The quant agent may write new tools (section 10). They run sandboxed and pass a testing gate. Safety-critical code stays human-written and fixed (section 10.5).
+- **Agent-written code is still code, but it is untrusted until proven.** The quant agent may write new tools (section 10). They run sandboxed and pass a testing gate. Safety-critical code stays human-written and fixed (section 10.6).
 - **Recommendation before execution.** Every trade starts as a ticket. Execution is off at launch and, once on, every order needs explicit approval of the exact ticket.
 - **Adversarial by design.** A critic argues against every thesis and ticket, and a decision step must answer each objection on the record. This counteracts model agreement bias.
 - **Evidence and reproducibility.** Every ticket stores the data snapshot, sources, tool versions, model and prompt versions, and assumptions needed to reproduce it.
@@ -29,24 +29,25 @@ Treat every market fact in this document (prices, earnings figures, dates) as un
 ### In scope for the first usable release
 
 - Thesis intake, claim parsing, and evidence gathering for US-listed stocks and ETFs.
-- Instrument comparison and tickets for: shares, long single-leg calls and puts, and vertical debit spreads, opening and closing only **[Q2]**.
+- Instrument comparison and tickets for: shares, long single-leg calls and puts, and vertical debit spreads, opening and closing only.
 - Portfolio context: holdings, cost basis, cash, concentration, and overlap with the new idea.
 - Public research: filings, earnings materials, insider activity, news, and macro context, with citations.
 - Critic and decision steps with a full objection ledger on every ticket.
 - Automatic trade journal written at recommendation time.
+- Scheduled, read-only exit alerts on open positions. They notify Firas and never trade or open tickets (section 16.2).
 - A recommend-only week on the real account, then optional human-gated execution through Webull.
 - Local Markdown, CSV, and JSON reports on request.
 
 ### Later phases
 
 - Agent-authored quant tools beyond the core library (section 10).
-- Strategic allocation and rebalancing: risk parity, minimum variance, Black–Litterman **[Q1]**.
+- Strategic allocation and rebalancing: risk parity, minimum variance, Black–Litterman.
 - Other asset classes and strategies, one at a time, behind capability flags.
 
 ### Out of scope
 
-- Autonomous or scheduled trading, rebalancing, or order management.
-- Short premium strategies (naked or cash-secured short options, credit spreads), margin, and futures **[Q2]**.
+- Autonomous or scheduled trading, rebalancing, or order management. Scheduled alerts are allowed only as notifications.
+- Short premium strategies (naked or cash-secured short options, credit spreads), margin, and futures.
 - Tax-loss harvesting or tax optimization. The tax-lot data model is kept so this can be added later.
 - A web dashboard.
 - Claims of regulated personalized advice, performance guarantees, or alpha.
@@ -81,7 +82,8 @@ This thesis motivated the design and becomes the first end-to-end evaluation fix
 ### 5.1 Layers
 
 ```text
-Interface (Textual TUI chat + ticket review)                       [Q5]
+Interface (Textual TUI chat + ticket review)      Exit-alert monitor (scheduled, read-only)
+    |                                                  uses market-data + portfolio + alerts only
     |
 Agent runtime (LangGraph StateGraph, SQLite checkpointer)
     |   LLM roles: thesis parser, research, macro, quant analyst, critic, decision
@@ -94,10 +96,11 @@ Deterministic services (plain Python, no LLM)
     +-- Instrument selector ------ candidate generation, filters, scoring
     +-- Risk & sizing ------------ hard limits, sizing rules, pre-trade checks
     +-- Ticket & journal --------- ticket rendering, journal writer
+    +-- Alert rules -------------- exit/invalidation condition evaluation, notifier
     +-- Execution gateway -------- approval check, limit-walk, Webull orders
     |
 Storage: SQLite (state, approvals, audit) | Parquet + DuckDB (market history)
-         | Markdown + git (journal, tool index, memory.md)                [Q3]
+         | Markdown + git (journal, tool index, memory.md)
 ```
 
 The TUI and the agent runtime stay thin. Every deterministic service must be callable and testable without an LLM, LangGraph, Webull, or the TUI. The graph imports services; services never import the graph.
@@ -271,7 +274,7 @@ Deterministic, with the LLM only explaining the result:
    - Minimum open interest and volume.
    - Maximum bid–ask spread as a percentage of mid.
    - Expiry at least the thesis horizon × a buffer, so the exit plan avoids the final months.
-   - Maximum loss within the premium-at-risk limit.
+   - Maximum loss within the per-idea limit (10% of account equity, 8.5).
 3. **Metrics per candidate:**
    - Debit and maximum loss.
    - Break-even, and the move required as a percentage and in standard deviations.
@@ -286,7 +289,11 @@ Deterministic, with the LLM only explaining the result:
 
 ### 8.5 Sizing
 
-- Sizing is a deterministic risk budget: premium at risk per idea, and a maximum percentage of the account in one name (stock plus option delta-equivalent exposure).
+- Sizing is a deterministic risk budget. The hard limit is **maximum loss per idea of 10% of account equity**, measured at the time of the ticket:
+  - long options and debit spreads: maximum loss is the total debit plus estimated fees;
+  - shares: maximum loss is notional × a configured stress-loss percentage. The default is 100% (the full notional) until Firas sets a lower value (section 24).
+- The limit counts only the new trade, not existing holdings in the same name.
+- **No cap on the share of the account in one name.** Post-trade concentration (stock plus option delta-equivalent exposure) is still computed and shown on every ticket. Above a configured threshold it becomes a prominent, non-blocking warning, and the critic must address it.
 - Kelly is shown only as an upper-bound reference using a fractional multiplier. The system cannot estimate edge, so Kelly is never the sizing input.
 - Unresolved material objections from the decision ledger apply a configured size haircut (section 11).
 
@@ -322,7 +329,7 @@ One module per tool. Each module has a docstring stating inputs, outputs, units,
 1. The agent searches the registry (by name, description, and I/O schema) before writing anything.
 2. If no suitable tool exists, it writes one in `tools_scratch/` and runs it in the sandbox.
 3. The tool must pass the gate (10.3) before promotion.
-4. Promotion requires Firas's review before the tool can feed a live recommendation **[Q4]**. Until then it can be used only in clearly labeled exploratory analysis.
+4. A tool that passes the gate is **promoted automatically** and can feed live recommendations straight away. It is flagged in `tools/INDEX.md` and the TUI as `unreviewed` until Firas skims it and marks it `reviewed`. Section 10.4 lists the controls that make automatic promotion safe.
 
 ### 10.3 Testing gate
 
@@ -332,9 +339,21 @@ A tool is promoted only when all of these pass:
 - **Cross-check against the core library** wherever the two overlap. For example, an SVI-surface pricer must reproduce market prices within tolerance at fitted points and agree with Black–Scholes where it reduces to it.
 - **Deterministic output** under fixed seeds and identical inputs.
 - **Static checks:** type check, lint, and no imports outside an allowlist (numpy, scipy, pandas, polars, the core library).
-- **The tests themselves are reviewed.** A tool that ships with weak tests is not promoted.
+- **Independent reference cases.** Where a human-curated reference set exists for the tool's category (`tools/reference_cases/`, for example textbook option prices or published SVI fits), the tool must pass it. The agent cannot edit these files.
+- **Test strength.** The agent writes both the tool and its tests, so weak tests are the main failure mode. A mutation-testing score above a configured threshold and a minimum branch coverage are required.
+- **Differential check.** Where possible the tool is compared against a second, independent method (for example, Monte Carlo against a closed form, or a finite-difference pricer against a binomial tree).
 
-### 10.4 Sandbox
+### 10.4 Controls for automatic promotion
+
+Firas chose automatic promotion with later skimming. Without a human review before use, these controls apply:
+
+- **Core values take precedence.** Wherever the core library (8.1) computes a quantity, the ticket uses the core value. An agent-written tool can only add quantities the core does not compute, such as a surface fit or a vol forecast. It cannot replace a core one.
+- **Labeled on the ticket.** Any number produced by an `unreviewed` tool carries that label and the tool id on the ticket and in the journal.
+- **Runtime sanity checks.** Every library tool declares output bounds (for example, implied vol between 0 and 5, prices within no-arbitrage bounds). A result out of bounds, or diverging from the core library beyond tolerance, fails the run and automatically demotes the tool.
+- **Demotion propagates.** A demoted tool is removed from live use, and every journal entry and open ticket that used it is flagged.
+- **Review queue.** The TUI shows how many promoted tools are still `unreviewed` at session start.
+
+### 10.5 Sandbox
 
 Agent-written code runs in a Docker container with:
 
@@ -346,7 +365,7 @@ Agent-written code runs in a Docker container with:
 
 Results return as JSON over stdout and are schema-validated by the host.
 
-### 10.5 Code that stays human-written
+### 10.6 Code that stays human-written
 
 These components are never written or modified by an agent:
 
@@ -355,9 +374,10 @@ These components are never written or modified by an agent:
 - Market-data validation and the cache freshness rules.
 - Approval binding, kill switch, and journal and audit writers.
 - The quant core library (section 8.1).
-- The sandbox runner and the promotion gate.
+- The sandbox runner, the promotion gate, and the runtime sanity checks (10.4).
+- The exit-alert monitor and notifier (16.2).
 
-### 10.6 Provenance
+### 10.7 Provenance
 
 Every result records the tool id, version, content hash, and git commit. A past ticket can be re-run with exactly the tools that produced it. Demoting a tool flags every journal entry that used it.
 
@@ -387,7 +407,7 @@ Every result records the tool id, version, content hash, and git commit. A past 
 
 ### 11.4 Rubber-stamp tests (evaluation suite)
 
-- **Planted-flaw theses** (earnings in two days with implied vol far above realized, zero open interest, position over the name limit) must end in `reject` or `wait_for_evidence`.
+- **Planted-flaw theses** (earnings in two days with implied vol far above realized, zero open interest, a position whose maximum loss exceeds the per-idea limit) must end in `reject` or `wait_for_evidence`.
 - **Objection-strength sensitivity:** the same case with strong versus weak critic objections must produce materially different outcomes or sizes.
 - **Direction flip:** a thesis and its inverse on the same data must not both `proceed` at full size.
 - **Structural checks:** every objection has a disposition, every `rebutted` cites evidence, and every ticket shows the full ledger.
@@ -430,7 +450,7 @@ Every ticket contains:
 - **Only official Webull packages.** Unofficial Webull MCP servers and SDKs are banned. Pin versions and review release notes before upgrading.
 - **Sandbox smoke test only:** UAT is used to check order plumbing before execution is ever enabled. There is no paper-trading period.
 - **Compute IV and Greeks ourselves as well,** and log disagreement with Webull's values beyond tolerance.
-- **A second source cross-checks the underlying price** and backs up history **[Q6]**. Filings come from SEC EDGAR.
+- **No paid data beyond Webull.** The data budget is $0, so the second source and all research inputs are free (13.5).
 
 ### 13.3 Validation rules (market-data service)
 
@@ -439,7 +459,7 @@ Every ticket contains:
   - Outside trading hours, data is labeled "market closed, last quote at …" and is allowed for analysis only.
   - Limit prices must be refreshed before any order.
 - Reject a chain whose embedded underlying price disagrees with the live quote beyond a tolerance. This is the December 2025 snapshot failure from the design conversation.
-- Cross-check the underlying price against the second source.
+- Cross-check the underlying price against the free second source (13.5). Free quotes are often delayed, so the tolerance scales with the source's stated delay and the stock's realized volatility. The check catches gross errors (wrong ticker, a days-old snapshot, an unadjusted split), not small ones.
 - Flag crossed or locked markets, zero bids, and missing open interest.
 - The quant core refuses inputs that are not labeled `live` (for current pricing) or `cached_historical` (for history).
 
@@ -452,9 +472,23 @@ Every ticket contains:
 - **Provisional sessions:** the last few sessions are treated as provisional and refreshed.
 - **Option history is captured by us.** Every chain the system fetches for a recommendation is saved as a snapshot, which also feeds the journal and the backtest.
 
+### 13.5 Free data sources
+
+The budget for data beyond Webull is $0. The Webull options market-data subscription and LLM usage are separate costs. Check every source's current terms and limits before building.
+
+| Need | Source | Notes |
+| --- | --- | --- |
+| Live quotes, chains, IV, Greeks, history | Webull official SDK | Primary source for everything price-related. |
+| Fundamentals, financial statements, insider and institutional data, news | Webull OpenAPI (the official MCP docs list these) | Confirm the SDK exposes the same endpoints. Treat as secondary to filings. |
+| Filings, earnings releases, insider transactions | SEC EDGAR APIs | Free and primary. Earnings releases are usually 8-K exhibit 99.1; insider trades are Form 4. EDGAR requires a descriptive User-Agent and enforces a request-rate cap. |
+| Rates, inflation, credit spreads | FRED API (free key) | Feeds the macro role. |
+| Second price source (cross-check, history backup) | A free daily-history or delayed-quote API, chosen during phase 1 | Prefer official free tiers over scrapers. Unofficial scrapers such as `yfinance` are a last resort, labeled as such, and never the only check. |
+| Earnings call transcripts, analyst notes | No reliable free source | A known gap. Research uses earnings releases, 10-Q/10-K text, and company investor-relations material instead, and says so when a claim depends on a call or analyst view it could not read. |
+| General web and news search | The selected LLM provider's built-in web search, or a free-tier search API | Decided with model selection (section 19). |
+
 ## 14. Storage and domain model
 
-### 14.1 Stores [Q3]
+### 14.1 Stores
 
 | Store | Contents | Why |
 | --- | --- | --- |
@@ -484,7 +518,9 @@ Personal data (journal, memory, reports, snapshots) lives in a `workspace/` dire
 | `approval` | Ticket hash, expiry, snapshot ID, approver action, timestamp |
 | `execution_event` | Broker request, idempotency key, broker order ID, fills, reconciliation |
 | `journal_entry` | Markdown entry with a structured header, linked to the ticket |
-| `tool_version` | Registry entry and gate results |
+| `tool_version` | Registry entry, gate results, review status (`unreviewed` / `reviewed` / `demoted`) |
+| `alert_rule` | Condition derived from a ticket's exit plan or invalidation conditions, the position it watches, and active/expired status |
+| `alert_event` | Evaluation time, data snapshot, condition result, notification sent, acknowledged time |
 | `audit_event` | Immutable log of instructions, tool calls, decisions, approvals, failures |
 
 ## 15. Execution and safety controls
@@ -493,20 +529,20 @@ Personal data (journal, memory, reports, snapshots) lives in a `workspace/` dire
 - **No autonomous orders.** Every order traces to an approval of an exact ticket hash.
 - **The execution gateway accepts only a persisted `ticket_id`.** It verifies an unexpired approval bound to that ticket hash and snapshot, re-runs data validation and all limits, then submits with an idempotency key. Resumed or replayed graph steps therefore cannot double-submit.
 - **Hard limits live in versioned config, enforced in code, and cannot be changed by any agent:**
-  - maximum dollars per trade;
-  - maximum premium at risk per idea;
-  - maximum share of the account in one name (stock plus option delta-equivalent);
+  - maximum loss per idea: 10% of account equity at ticket time (definition in 8.5);
   - maximum daily order count and notional;
-  - no short-premium strategies.
+  - only allowed structures: shares, long calls and puts, and vertical debit spreads, opening and closing only (no short premium).
 
-  Default values are set in **[Q7]**.
+  There is deliberately **no per-name concentration cap**. Concentration is shown on every ticket and triggers a non-blocking warning above a configured threshold (8.5).
 - **Global kill switch,** checked on every gateway call.
 - **No LLM ever holds a broker trading tool.**
 - **Credentials** come from the environment or OS keychain, never from prompts, logs, or the database. The sandbox never sees them.
 - **Reconciliation:** submitted orders and fills reconcile into portfolio state. Partial fills, rejections, and replaces are surfaced clearly.
 - **Overtrading guard:** the TUI shows the count of tickets and trades this week, and the configured daily order limit applies.
 
-## 16. Trade journal
+## 16. Trade journal and exit alerts
+
+### 16.1 Journal
 
 Written automatically when a ticket is rendered, whether or not the trade is placed. Example file: `workspace/journal/2026-11-30-SNEX-<ticket-id>.md`.
 
@@ -539,7 +575,25 @@ exit_price: null
 ## Review log
 ```
 
-Exit price and exit implied vol are filled in when Firas records an exit or runs a review **[Q8]**.
+Exit price and exit implied vol are filled in when Firas records an exit or runs `review`. The alert monitor appends each alert it fires to the entry's review log.
+
+### 16.2 Exit alerts (scheduled, read-only)
+
+Firas chose scheduled checks that notify him but never trade. This is the one exception to v1's "no background monitoring" rule, and it is fenced in:
+
+- **What it watches:** each placed position with a ticket gets `alert_rule`s generated deterministically from the ticket:
+  - price target and scale-out level;
+  - stop or invalidation price levels;
+  - time stop (for example, a number of months before expiry);
+  - days to the next earnings date;
+  - a configured percentage loss of premium;
+  - an implied-vol change since entry.
+- **What it cannot evaluate:** event or qualitative invalidation conditions ("law-firm investigation produces findings", "segment volumes keep falling"). The monitor flags these as due for review on their `observe_by` date, and the check runs in the next TUI session.
+- **How it runs:** a separate scheduled process (cron, systemd timer, or launchd) during market hours at a configured interval. It respects Webull rate limits and runs every check through the same market-data validation.
+- **What it cannot do:** no LLM calls, no ticket creation, no orders. It does not import the execution gateway. Ideally it uses Webull credentials restricted to market data and account read access, if Webull's key permissions allow that.
+- **Notifications:** sent through a notifier interface. The channel is still to be chosen (section 24). Alerts are deduplicated and rate-limited per rule, with a daily digest option to avoid alert fatigue.
+- **What Firas does next:** an alert links to the ticket and journal entry. Acting on it means opening a TUI session, where `review <ticket>` re-runs the checks with fresh data and, if he asks, builds an exit ticket through the normal approval flow.
+- **On-demand use:** `review` (all open positions) and `review <ticket>` also work any time inside the TUI.
 
 ## 17. Per-user conversational memory
 
@@ -588,6 +642,8 @@ Choose from measured results on this system's own eval set, not reputation. Re-c
   - the rubber-stamp suite (section 11.4);
   - unsupported-instrument handling.
 - **Sandbox smoke test:** place, replace, and cancel against Webull UAT before enabling execution.
+- **Tool-gate tests:** seeded buggy tools (wrong sign on a Greek, off-by-one day count, a tool that passes its own weak tests) must be blocked by the gate or demoted by the runtime checks.
+- **Alert tests:** rule generation from tickets, deduplication, behavior when data is stale (no alert from stale data; a "data unavailable" notice instead), and a check that the monitor process cannot import the execution gateway.
 - **Minimum viable backtest** (forward test of logged recommendations):
   - For each ticket, mark the recommended structure (at mid, and conservatively at bid) at fixed horizons (for example 5, 20, and 60 trading days) and at exit or invalidation.
   - Compare against baselines with the same dollars at risk: no trade, shares only, and an at-the-money call with the same expiry.
@@ -608,7 +664,7 @@ Each phase has an exit condition. No phase enables execution until phase 7.
 
 **Phase 1 — Data layer.**
 
-- Webull SDK adapter (read-only), second source, and validation rules.
+- Webull SDK adapter (read-only), the free second price source, SEC EDGAR and FRED clients, and validation rules.
 - Parquet/DuckDB cache with gap detection, and chain snapshot capture.
 
 *Exit:* a UAT smoke test plus stale-chain and thin-chain fixtures are rejected or flagged correctly.
@@ -636,8 +692,9 @@ Each phase has an exit condition. No phase enables execution until phase 7.
 **Phase 5 — Recommend-only week on the real account.**
 
 - Execution disabled. Every ticket is journaled with prices at recommendation time. Firas places orders himself, or not.
+- Exit-alert monitor (16.2) and `review` command, so positions he places by hand are watched from day one.
 
-*Exit:* a week of journaled recommendations.
+*Exit:* a week of journaled recommendations, with alerts firing correctly on the positions he placed.
 
 **Phase 6 — Review.**
 
@@ -654,11 +711,11 @@ Each phase has an exit condition. No phase enables execution until phase 7.
 
 **Phase 8 — Agent-authored tool library.**
 
-- Sandbox, registry, promotion gate, and review flow (section 10). Start with the SVI surface and a realized-vol forecaster.
+- Sandbox, registry, promotion gate, automatic-promotion controls, and the `unreviewed` review queue (section 10). Start with the SVI surface and a realized-vol forecaster.
 
-*Exit:* a promoted tool is reproducible from provenance, and a deliberately buggy tool is blocked by the gate.
+*Exit:* a promoted tool is reproducible from provenance. A deliberately buggy tool is blocked by the gate, and one that diverges at runtime is demoted, with its uses flagged.
 
-**Phase 9 — Strategic allocation [Q1].**
+**Phase 9 — Strategic allocation.**
 
 - v1's allocation workflow: risk parity, minimum variance, and Black–Litterman views from confirmed theses, producing proposals but not orders by default.
 
@@ -671,7 +728,15 @@ Each phase has an exit condition. No phase enables execution until phase 7.
 - **False confidence:** a polished ticket can make a weak thesis feel validated. Mitigation: the claim-status display, the full objection ledger, and the standing disclaimer.
 - **Silent bad data:** confident wrong prices. Mitigation: the data gate, labels, a second-source cross-check, and IV agreement checks.
 - **Model agreement bias:** mitigated by the critic on a different model family, the deterministic hooks, and the rubber-stamp evals.
-- **Buggy saved tools:** mitigated by the promotion gate, review, provenance, and demotion flags.
+- **Buggy saved tools:** higher risk because promotion is automatic. Mitigated by:
+  - the gate with independent reference cases and mutation testing;
+  - core values taking precedence over library tools;
+  - `unreviewed` labels on tickets;
+  - runtime bounds checks with automatic demotion;
+  - provenance.
+- **Concentration:** with no per-name cap, several ideas in one name can add up to a large share of the account. Each idea is still capped at 10% maximum loss. Concentration is shown and warned on every ticket, and the critic must address it.
+- **Free-data fragility:** free sources change terms, rate-limit, or break, and free quotes are delayed. The data gate stops runs when the cross-check source is unavailable or disagrees. Research states when it lacks transcripts or analyst views.
+- **Alert fatigue or false comfort:** too many alerts get ignored, and a silent monitor can be mistaken for "nothing happened". Mitigation: deduplication, digests, a "monitor last ran at" line in the TUI, and a notice whenever the monitor could not run.
 - **No edge:** do not interpret good process as good returns.
 - **Overtrading:** easy execution invites more trades. Mitigation: the daily order limit and the weekly count in the UI.
 - **Dependency supply chain:** pin and hash-lock dependencies, use only official broker packages, and review updates to the LLM and broker SDKs.
@@ -682,7 +747,15 @@ Each phase has an exit condition. No phase enables execution until phase 7.
 - **Personal-use** and single user.
 - **Python everywhere in v1.** Rust is not used yet.
 - **LangGraph** for orchestration, with LangChain model integrations so each role can use a different provider. The Claude Agent SDK and Google ADK were considered and not chosen.
-- **Direct-instruction only.** There is no autonomous trading or monitoring.
+- **Direct-instruction only.** There is no autonomous trading. The one exception to "no monitoring" is the read-only exit-alert monitor, which only notifies.
+- **Scope:** thesis-to-trade is the primary product. Strategic allocation is phase 9.
+- **Allowed structures:** shares, long calls and puts, and vertical debit spreads, opening and closing only. No short premium.
+- **Transactional storage:** SQLite (state, approvals, audit, checkpoints), replacing PostgreSQL.
+- **Interface:** Textual TUI.
+- **Agent-written tools:** promoted automatically after passing the gate, labeled `unreviewed` until Firas skims them, with the controls in 10.4.
+- **Data budget:** $0 beyond Webull. Free sources only (13.5).
+- **Hard limits:** maximum loss per idea is 10% of account equity. No per-name concentration cap; concentration triggers warnings only.
+- **Exits:** scheduled read-only alerts plus an on-demand `review` command.
 - **Recommend-only first week; no paper-trading period;** Webull UAT for a plumbing smoke test only.
 - **Human approval** on every order, with hard limits that agents cannot override.
 - **Webull official SDK** for data and orders. No agent gets broker MCP trading tools.
@@ -694,14 +767,9 @@ Each phase has an exit condition. No phase enables execution until phase 7.
 
 Questions for Firas (the current working assumption is in bold):
 
-- **[Q1] Scope:** **Thesis-to-trade is the primary product; v1's strategic allocation becomes phase 9.**
-- **[Q2] Options strategies in v1:** **Long calls and puts plus vertical debit spreads, opening and closing only; no short premium.**
-- **[Q3] Transactional storage:** **SQLite for state, approvals, and audit**, replacing PostgreSQL.
-- **[Q4] Agent-tool promotion:** **Firas's review is required before a new tool feeds a live recommendation.**
-- **[Q5] Interface:** **Textual TUI.**
-- **[Q6] Second data source and budget** for the cross-check, history backup, and research (for example, free sources versus a paid market-data API).
-- **[Q7] Hard-limit defaults:** maximum dollars per trade, maximum premium at risk per idea, and maximum share of the account in one name.
-- **[Q8] Exit management:** **an on-demand `review` command that checks open positions against their exit plans and invalidation conditions when Firas runs it; no background monitoring.**
+- **[Q9] Alert channel:** how exit alerts reach Firas. **Desktop notification plus a line in the next TUI session** until a channel is chosen.
+- **[Q10] Share-position loss definition:** the stress-loss percentage used to count a share purchase against the 10% per-idea limit. **100% of notional** (the most conservative choice) until set.
+- **[Q11] Concentration warning threshold:** the share of the account in one name above which the ticket shows a prominent warning. **25%** until set.
 
 Design questions still to settle during implementation:
 
@@ -709,6 +777,9 @@ Design questions still to settle during implementation:
 - Limit-walk parameters (step fraction, interval, maximum steps) per liquidity bucket.
 - Checkpoint and snapshot retention periods.
 - Whether claim confirmation (section 7) should be skippable for simple direct-trade requests.
+- Which free second price source to use, and the web/news search option for research (13.5).
+- Whether Webull app keys can be restricted to read-only scopes for the alert monitor (16.2).
+- Mutation-score and coverage thresholds for the tool gate (10.3).
 
 ## 25. Caveats
 
