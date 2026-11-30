@@ -72,3 +72,22 @@ Answers to the question form:
 5. Q8: added section 16.2, a scheduled, read-only exit-alert monitor with no LLM, no tickets and no orders, and no import of the execution gateway. Rules are generated from ticket exit plans. Also updated scope, the architecture diagram, records (`alert_rule`, `alert_event`), the human-written code list, tests, the roadmap (phase 5), and risks.
 6. Replaced the open questions with three follow-ups (alert channel, share-position loss definition, concentration warning threshold), each with a working default, plus implementation-time items.
 7. Committed to `main` and pushed.
+
+## 2026-11-30 — Apply owner answers to Q9–Q11
+
+### Prompt
+
+Answers to the follow-up form: Q9 alert channel is email; Q10 share purchases count 30% of notional against the per-idea limit; Q11 no concentration warning, just show the number.
+
+### Steps taken
+
+1. Q9: section 16.2 now specifies email alerts:
+   - SMTP app password or a transactional email free tier, with credentials kept separate from Webull's;
+   - minimal message content (no account value, size, or P&L);
+   - deduplication and a daily digest;
+   - an email when the monitor can't run or gets bad data, plus a daily "monitor ran" line;
+   - failed sends shown in the TUI.
+2. Q10: sizing (8.5) counts shares at 30% of notional. Tickets show the loss at both 30% and 50%, because a one-session gap can exceed 30% (SNEX reportedly fell about 27%).
+3. Q11: removed the concentration warning everywhere (8.5, 15, 22). Concentration is shown as a plain number, and the critic may raise it but is not required to.
+4. Updated decisions (23), cleared the owner questions (24), and recorded the concentration and gap risk in section 22.
+5. Committed to `main` and pushed.

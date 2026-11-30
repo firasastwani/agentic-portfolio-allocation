@@ -291,9 +291,10 @@ Deterministic, with the LLM only explaining the result:
 
 - Sizing is a deterministic risk budget. The hard limit is **maximum loss per idea of 10% of account equity**, measured at the time of the ticket:
   - long options and debit spreads: maximum loss is the total debit plus estimated fees;
-  - shares: maximum loss is notional × a configured stress-loss percentage. The default is 100% (the full notional) until Firas sets a lower value (section 24).
+  - shares: maximum loss is **30% of notional**, configurable. A share purchase can therefore be up to about a third of account equity per idea.
+    - This is an assumed loss, not a guaranteed one: a single-session gap can exceed it (SNEX reportedly fell about 27% in one session). The ticket shows the loss at the full 30% and at a 50% stress next to each other.
 - The limit counts only the new trade, not existing holdings in the same name.
-- **No cap on the share of the account in one name.** Post-trade concentration (stock plus option delta-equivalent exposure) is still computed and shown on every ticket. Above a configured threshold it becomes a prominent, non-blocking warning, and the critic must address it.
+- **No cap and no warning on the share of the account in one name.** Post-trade concentration (stock plus option delta-equivalent exposure) is computed and shown as a plain number on every ticket. The critic may raise it like any other objection but is not required to.
 - Kelly is shown only as an upper-bound reference using a fractional multiplier. The system cannot estimate edge, so Kelly is never the sizing input.
 - Unresolved material objections from the decision ledger apply a configured size haircut (section 11).
 
@@ -533,7 +534,7 @@ Personal data (journal, memory, reports, snapshots) lives in a `workspace/` dire
   - maximum daily order count and notional;
   - only allowed structures: shares, long calls and puts, and vertical debit spreads, opening and closing only (no short premium).
 
-  There is deliberately **no per-name concentration cap**. Concentration is shown on every ticket and triggers a non-blocking warning above a configured threshold (8.5).
+  There is deliberately **no per-name concentration cap or warning**. Concentration is shown as a number on every ticket (8.5).
 - **Global kill switch,** checked on every gateway call.
 - **No LLM ever holds a broker trading tool.**
 - **Credentials** come from the environment or OS keychain, never from prompts, logs, or the database. The sandbox never sees them.
@@ -591,7 +592,12 @@ Firas chose scheduled checks that notify him but never trade. This is the one ex
 - **What it cannot evaluate:** event or qualitative invalidation conditions ("law-firm investigation produces findings", "segment volumes keep falling"). The monitor flags these as due for review on their `observe_by` date, and the check runs in the next TUI session.
 - **How it runs:** a separate scheduled process (cron, systemd timer, or launchd) during market hours at a configured interval. It respects Webull rate limits and runs every check through the same market-data validation.
 - **What it cannot do:** no LLM calls, no ticket creation, no orders. It does not import the execution gateway. Ideally it uses Webull credentials restricted to market data and account read access, if Webull's key permissions allow that.
-- **Notifications:** sent through a notifier interface. The channel is still to be chosen (section 24). Alerts are deduplicated and rate-limited per rule, with a daily digest option to avoid alert fatigue.
+- **Notifications by email,** through a notifier interface so other channels can be added later:
+  - **Sending:** SMTP with an app-specific password, or a transactional email service's free tier. Credentials come from the environment or OS keychain and are separate from Webull's.
+  - **Content:** only what is needed to act: ticker, which rule fired, the observed value, data timestamp, and the ticket id. No account value, position size, or P&L, because email passes through third-party servers. Details are in the TUI.
+  - **Noise control:** alerts are deduplicated and rate-limited per rule, with an optional end-of-day digest.
+  - **Monitor status:** if the monitor cannot run or cannot get valid data, it emails a "monitor not running / data unavailable" notice. A daily "monitor ran at …, N rules checked" line in the digest shows it is alive.
+  - **Failed sends:** logged and shown at the next TUI session start.
 - **What Firas does next:** an alert links to the ticket and journal entry. Acting on it means opening a TUI session, where `review <ticket>` re-runs the checks with fresh data and, if he asks, builds an exit ticket through the normal approval flow.
 - **On-demand use:** `review` (all open positions) and `review <ticket>` also work any time inside the TUI.
 
@@ -734,7 +740,7 @@ Each phase has an exit condition. No phase enables execution until phase 7.
   - `unreviewed` labels on tickets;
   - runtime bounds checks with automatic demotion;
   - provenance.
-- **Concentration:** with no per-name cap, several ideas in one name can add up to a large share of the account. Each idea is still capped at 10% maximum loss. Concentration is shown and warned on every ticket, and the critic must address it.
+- **Concentration:** with no per-name cap or warning, several ideas in one name can add up to a large share of the account. Shares count at a 30% assumed loss, so a single idea can put about a third of the account in one stock, and a gap can exceed 30%. This was a deliberate owner choice. The ticket shows concentration and the 50% stress loss as plain numbers.
 - **Free-data fragility:** free sources change terms, rate-limit, or break, and free quotes are delayed. The data gate stops runs when the cross-check source is unavailable or disagrees. Research states when it lacks transcripts or analyst views.
 - **Alert fatigue or false comfort:** too many alerts get ignored, and a silent monitor can be mistaken for "nothing happened". Mitigation: deduplication, digests, a "monitor last ran at" line in the TUI, and a notice whenever the monitor could not run.
 - **No edge:** do not interpret good process as good returns.
@@ -754,8 +760,8 @@ Each phase has an exit condition. No phase enables execution until phase 7.
 - **Interface:** Textual TUI.
 - **Agent-written tools:** promoted automatically after passing the gate, labeled `unreviewed` until Firas skims them, with the controls in 10.4.
 - **Data budget:** $0 beyond Webull. Free sources only (13.5).
-- **Hard limits:** maximum loss per idea is 10% of account equity. No per-name concentration cap; concentration triggers warnings only.
-- **Exits:** scheduled read-only alerts plus an on-demand `review` command.
+- **Hard limits:** maximum loss per idea is 10% of account equity. Options count their full debit; shares count 30% of notional. No per-name concentration cap or warning; concentration is shown as a number.
+- **Exits:** scheduled read-only alerts by email (minimal content, with a health notice when the monitor can't run) plus an on-demand `review` command.
 - **Recommend-only first week; no paper-trading period;** Webull UAT for a plumbing smoke test only.
 - **Human approval** on every order, with hard limits that agents cannot override.
 - **Webull official SDK** for data and orders. No agent gets broker MCP trading tools.
@@ -765,11 +771,7 @@ Each phase has an exit condition. No phase enables execution until phase 7.
 
 ## 24. Open questions
 
-Questions for Firas (the current working assumption is in bold):
-
-- **[Q9] Alert channel:** how exit alerts reach Firas. **Desktop notification plus a line in the next TUI session** until a channel is chosen.
-- **[Q10] Share-position loss definition:** the stress-loss percentage used to count a share purchase against the 10% per-idea limit. **100% of notional** (the most conservative choice) until set.
-- **[Q11] Concentration warning threshold:** the share of the account in one name above which the ticket shows a prominent warning. **25%** until set.
+Questions for Firas: none at the moment. All owner questions from the November 30, 2026 rounds are answered and recorded in section 23.
 
 Design questions still to settle during implementation:
 
