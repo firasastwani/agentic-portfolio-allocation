@@ -91,3 +91,38 @@ Answers to the follow-up form: Q9 alert channel is email; Q10 share purchases co
 3. Q11: removed the concentration warning everywhere (8.5, 15, 22). Concentration is shown as a plain number, and the critic may raise it but is not required to.
 4. Updated decisions (23), cleared the owner questions (24), and recorded the concentration and gap risk in section 22.
 5. Committed to `main` and pushed.
+
+## 2026-11-30 — Restructure plan so the design brief takes precedence (v3)
+
+### Prompt
+
+"I want you to prioritize the pasted plan over the old plan where overlap exists. For example, the new plan talks about not actually having any baseline tools for the quant agent, but rather developing the clear workflow for it to develop its own tooling and save them for later (as well as running them in docker). make sure this is how the plan is set up"
+
+### Steps taken
+
+1. Audited v2 for places where v1 material, or my own additions, overrode the brief. Found:
+   - a human-written quant core library (the brief has none);
+   - the market-data, portfolio, and execution agents turned into plain services (the brief has them as agents);
+   - the tool library deferred to phase 8 (the brief makes the quant module phase 2);
+   - the journal moved ahead of the brief's phase 5;
+   - a section order that hid the brief's structure.
+2. Rewrote `plan.md` as v3, following the brief's section order, with a precedence note at the top. Sections kept from v1 are labeled "(retained from v1)", and answers to the brief's open questions are labeled "(added)".
+3. Quant (section 7): removed the human-written core.
+   - The quant agent starts with an empty library and builds every tool through a fixed search → build → sandbox test → save → reuse workflow.
+   - It starts with infrastructure only: registry, Docker sandbox runner, testing gate, and human-curated reference cases (test data, not code).
+   - Defined the toolbox, a bootstrapping order for the first tools, `quant_tools/INDEX.md` as the registry with one canonical tool per quantity, and the testing gate.
+   - Replaced "core values take precedence" with canonical-tool agreement and cross-checks against Webull's reported IV and Greeks.
+   - Instrument comparison is now a tool the agent builds to a fixed specification.
+4. Restored the brief's agent roster. Safety-critical checks live inside each agent's tools: data validation in the market-data tools, and the execution agent's order tools accept only an approved `ticket_id`.
+5. Roadmap now follows the brief's phases:
+   - phase 0: prototype skeleton;
+   - phase 1: data layer;
+   - phase 2: quant tool-building workflow, with the agent producing Black–Scholes, Greeks, IV, and historical vol;
+   - phase 3: research, macro, and portfolio agents plus parsing;
+   - phase 4: critic, decision, and ticket;
+   - phase 5: journal and the recommend-only week;
+   - phase 6: review.
+
+   Added after those: execution, allocation, and asset expansion.
+6. Kept all owner decisions from the question rounds, and kept the v1 sections the brief does not cover: `memory.md`, research protocol, domain records, execution controls, and reports.
+7. Committed to `main` and pushed.
