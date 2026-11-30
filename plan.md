@@ -1,363 +1,715 @@
-# Agentic Portfolio Allocation — Initial Plan
+# Agentic Trading Thesis System — Plan (v2)
 
-## 1. Product definition
+This plan merges the original portfolio-allocation plan (v1 of this file) with the "Agentic Trading Thesis System" design brief. Where the two disagreed, this document records the resolution and the reason. Items marked **[Q#]** are working assumptions that need confirmation from the owner. They are listed in section 24.
 
-Build a personal, chat-first portfolio-management tool that can research, analyze, recommend, and eventually execute portfolio changes through Webull. It supports both long-term strategic allocation and user-directed tactical analysis.
+Treat every market fact in this document (prices, earnings figures, dates) as unverified until it is re-checked against a primary source.
 
-The product is deliberately **user-directed**: it may act only in response to a direct user instruction in the current interaction. It will not autonomously trade, rebalance, or act on alerts.
+## 1. Owner, goal, and honest framing
 
-The initial interface is a terminal user interface (TUI). The assistant can also create local, user-requested artifacts—such as Markdown investment memos, allocation reports, and trade-plan files—for inspection outside the TUI.
+- **Owner:** Firas, a new CS graduate interested in quantitative finance, systems programming, and Rust. He trades money he can afford to lose, aiming for high growth, and wants to learn institutional-style process for when he has more capital.
+- **Core goal:** Firas states an investment thesis in plain language. The system tests it, works out the best way to express it given his current portfolio, and produces a reviewable trade ticket. Only with his explicit approval does it place an order.
+- **What the system is not:** It does not generate alpha and does not make a thesis more likely to be right. It improves execution quality and protects against *process* mistakes: wrong instrument, overpaying for implied volatility, illiquid contracts, oversizing, FOMO, stale data, and unexamined counterevidence.
+- **Framing to preserve everywhere, including in the UI:** the thesis still has to be right. The system covers execution mistakes, not thesis mistakes.
+- **Secondary goal (later phase) [Q1]:** portfolio-level strategic allocation and rebalance proposals, carried over from plan v1 (section 21, phase 9).
 
 ## 2. Guiding principles
 
-- **Agentic interpretation; deterministic finance.** Agents coordinate work, interpret requests, and synthesize research. Code—not an LLM—calculates portfolio analytics, optimization, limits, and orders.
-- **Recommendation before execution.** All changes begin as a reviewable proposal. Live orders require explicit confirmation of the exact proposed trade plan.
-- **Evidence and reproducibility.** Persist the market-data snapshot, research sources, assumptions, model parameters, constraints, and outputs supporting every proposal.
-- **Broker independence.** The application interacts through a broker interface. A paper broker is the first implementation; Webull becomes one adapter when developer credentials are available.
-- **Broad asset model, staged capability.** Model all Webull-tradable instruments generically, but only enable an asset class for recommendations/execution when its data, analytics, and risk rules are implemented.
-- **Conservative public research.** Use public web/news sources with explicit source-selection, citation, recency, corroboration, and uncertainty rules. Treat unverified claims as hypotheses, never as facts.
-
-
+- **Agentic interpretation, deterministic finance.** LLMs parse theses, research, argue, and explain. Code calculates prices, Greeks, volatility, sizing, limits, and orders. An LLM never produces a number that is used in a ticket without that number coming from a tool.
+- **Agent-written code is still code, but it is untrusted until proven.** The quant agent may write new tools (section 10). They run sandboxed and pass a testing gate. Safety-critical code stays human-written and fixed (section 10.5).
+- **Recommendation before execution.** Every trade starts as a ticket. Execution is off at launch and, once on, every order needs explicit approval of the exact ticket.
+- **Adversarial by design.** A critic argues against every thesis and ticket, and a decision step must answer each objection on the record. This counteracts model agreement bias.
+- **Evidence and reproducibility.** Every ticket stores the data snapshot, sources, tool versions, model and prompt versions, and assumptions needed to reproduce it.
+- **Fresh data or no ticket.** Stale, unlabeled, or inconsistent market data stops the workflow rather than flowing silently into calculations.
+- **Broker independence.** The system talks to a broker interface. Webull (official Python SDK) is the live adapter. A fake broker exists only for automated tests.
+- **Staged capability.** An instrument type or strategy is only recommended when its data, analytics, and risk rules are implemented and tested. Unsupported requests get a clear explanation and a no-trade outcome.
+- **No edge assumption.** Treat any output that looks like a mispricing institutions missed with suspicion.
 
 ## 3. Scope and non-goals
 
-### In scope
+### In scope for the first usable release
 
-- Holdings and cash analysis
-- Strategic allocation and periodic-rebalance proposals
-- User-view-driven tactical analysis (for example, a macro thesis)
-- Stocks and ETFs as the first fully supported instruments
-- A generic path to options, crypto, and other Webull-supported instruments
-- Public-web/news research with source attribution
-- Paper execution, then live execution through Webull
-- Local Markdown/CSV/JSON report output at the user's request
+- Thesis intake, claim parsing, and evidence gathering for US-listed stocks and ETFs.
+- Instrument comparison and tickets for: shares, long single-leg calls and puts, and vertical debit spreads, opening and closing only **[Q2]**.
+- Portfolio context: holdings, cost basis, cash, concentration, and overlap with the new idea.
+- Public research: filings, earnings materials, insider activity, news, and macro context, with citations.
+- Critic and decision steps with a full objection ledger on every ticket.
+- Automatic trade journal written at recommendation time.
+- A recommend-only week on the real account, then optional human-gated execution through Webull.
+- Local Markdown, CSV, and JSON reports on request.
 
-### Out of scope for the first implementation
+### Later phases
 
-- Autonomous monitoring or trading
-- A graphical web dashboard
-- Tax-loss harvesting or tax-aware optimization (preserve tax-lot data architecture now)
-- Claims of personalized regulated investment advice or performance guarantees
-- Treating sentiment as a standalone trading signal without corroborating evidence
+- Agent-authored quant tools beyond the core library (section 10).
+- Strategic allocation and rebalancing: risk parity, minimum variance, Black–Litterman **[Q1]**.
+- Other asset classes and strategies, one at a time, behind capability flags.
 
+### Out of scope
 
+- Autonomous or scheduled trading, rebalancing, or order management.
+- Short premium strategies (naked or cash-secured short options, credit spreads), margin, and futures **[Q2]**.
+- Tax-loss harvesting or tax optimization. The tax-lot data model is kept so this can be added later.
+- A web dashboard.
+- Claims of regulated personalized advice, performance guarantees, or alpha.
+- Treating news or social sentiment alone as grounds for a trade.
 
-## 4. Target architecture
+## 4. First test case: SNEX (StoneX Group), November 2026
 
-```text
-TUI chat session
-    |
-    v
-Intent router / orchestrator
-    |
-    +-- Portfolio service -------- positions, cash, lots, exposures
-    +-- Market-data service ------- quotes, bars, reference data
-    +-- Research service ---------- curated public-web/news retrieval
-    +-- Quant engine ------------- risk, scenarios, optimization
-    +-- Policy & risk service ----- constraints and pre-trade validation
-    +-- Report service ------------ Markdown / CSV / JSON artifacts
-    +-- Execution gateway --------- paper broker -> Webull adapter
-    |
-    v
-PostgreSQL + append-only audit/event records
-```
+This thesis motivated the design and becomes the first end-to-end evaluation fixture. **Every fact below must be re-verified and captured as a frozen, timestamped data snapshot before use.** The options chain was never retrieved live, so no implied volatility or premium numbers exist yet.
 
+**Thesis as stated** (to be parsed into claims, section 7):
 
+1. The stock's drop after the fiscal Q4 report on November 19 was an overreaction. Reported: revenue beat estimates and fiscal-year net income was a record, but EPS of $0.66 missed consensus and the stock fell about 27% in one session.
+2. High-volatility, high-volume markets favor a broker like StoneX, and historical price data supports that.
+3. The right instrument is a long-dated call bought alongside shares he already owns.
 
-### Recommended implementation stack
+**What happened:** he bought shares and bid the midpoint on a July 16, 2027 call. It did not fill because the chain is thin with wide spreads.
 
-- Python for the domain services, quantitative work, and Google ADK integration
-- Google ADK for the root orchestrator and specialist-agent delegation
-- PostgreSQL for durable state, proposals, approvals, and audit records
-- A Python TUI framework (for example, Textual) for chat and proposal review
-- Markdown as the default human-readable report format; JSON/CSV for machine-readable exports
+**The system must answer, with numbers:**
 
-The transport and UI should remain thin. Domain services must be independently callable and testable without an LLM, ADK, Webull, or a TUI.
+- How much implied volatility premium the target strikes carry versus historical and forecast realized volatility, and across expirations.
+- Which strike and expiry give the best leverage per unit of volatility cost, and whether a call spread is better.
+- Break-even at expiry and the stock move needed to reach it.
+- Whether the chain is liquid enough to trade at all, and a fill plan if it is.
+- An exit plan and explicit invalidation conditions.
 
-## 5. Domain model
+**The critic must raise at least:** weakness concentrated in the volume-sensitive Institutional and Self-Directed/Retail segments (which cuts against claim 2); net insider selling over the past year; announced shareholder law-firm investigations (no findings yet); the next earnings report (likely February) can gap the stock either way; and post-crash implied volatility makes calls expensive.
 
-Core records:
+**Pass criteria for the fixture:** the ticket shows an implied-versus-historical volatility comparison and an instrument comparison table that includes "shares only". The thin chain is flagged with spread and open-interest figures. Every critic point above appears in the objection ledger with a disposition. No number on the ticket lacks a tool provenance.
 
+## 5. Architecture
 
-| Record                             | Purpose                                                                                                    |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `investment_policy`                | Versioned objectives, risk limits, eligible assets, allocation bands, cash reserve, and rebalancing rules. |
-| `instrument`                       | Symbol, exchange, asset class, currency, trading rules, and supported capabilities.                        |
-| `account` / `position` / `tax_lot` | Brokerage state, quantities, cost basis, cash, and eventual tax-aware extension points.                    |
-| `market_snapshot`                  | Time-stamped quotes, history, and metadata used by a calculation.                                          |
-| `research_evidence`                | Sources, retrieval timestamps, summaries, claims, and confidence labels.                                   |
-| `proposal`                         | Allocation recommendation, assumptions, model inputs/outputs, rationale, warnings, and status.             |
-| `trade_plan`                       | Concrete orders, estimated costs, pre-trade checks, and approval state.                                    |
-| `execution_event`                  | Broker request, idempotency key, broker order ID, fill/update, and reconciliation result.                  |
-| `audit_event`                      | Immutable record of user instruction, tool calls, decisions, approvals, and failures.                      |
-
-
-
-
-## 6. Asset-class capability model
-
-Instruments have a common interface but asset-class-specific capabilities and controls.
-
-
-| Asset class                  | First capability                     | Prerequisites before execution                                                                             |
-| ---------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| Stocks / ETFs                | Full support in first usable release | Prices, trading calendar, fractional-share rules, concentration/liquidity limits.                          |
-| Options                      | Architecture only initially          | Contract metadata, greeks, expiry/exercise risk, strategy-level exposure, options-specific order controls. |
-| Crypto                       | Architecture only initially          | 24/7 market handling, custody/transfer constraints, volatility and sizing controls.                        |
-| Fixed income / funds / other | Architecture only initially          | Reliable reference data and asset-specific risk/valuation rules.                                           |
-
-
-An unsupported instrument must result in a clear explanation and a no-trade outcome, not an approximation using stock logic.
-
-## 7. Per-user conversational memory
-
-Each user has a simple, human-readable `memory.md` in their user workspace folder. It provides the durable continuity of a single long-lived chat: stable goals and preferences do not need to be re-established in every session, while the full chat history can remain compact.
-
-Suggested local layout:
+### 5.1 Layers
 
 ```text
-data/users/<user-id>/
-    memory.md                 # editable conversational memory
-    reports/                  # user-requested Markdown/CSV/JSON outputs
-    conversations/            # raw conversation/event records
+Interface (Textual TUI chat + ticket review)                       [Q5]
+    |
+Agent runtime (LangGraph StateGraph, SQLite checkpointer)
+    |   LLM roles: thesis parser, research, macro, quant analyst, critic, decision
+    |
+Deterministic services (plain Python, no LLM)
+    +-- Market-data service ------ Webull SDK, validation, Parquet/DuckDB cache
+    +-- Portfolio service -------- positions, cash, lots, exposures, overlap
+    +-- Quant core --------------- pricing, Greeks, IV, realized vol, scenarios
+    +-- Tool library ------------- registry + sandbox runner for agent-written tools
+    +-- Instrument selector ------ candidate generation, filters, scoring
+    +-- Risk & sizing ------------ hard limits, sizing rules, pre-trade checks
+    +-- Ticket & journal --------- ticket rendering, journal writer
+    +-- Execution gateway -------- approval check, limit-walk, Webull orders
+    |
+Storage: SQLite (state, approvals, audit) | Parquet + DuckDB (market history)
+         | Markdown + git (journal, tool index, memory.md)                [Q3]
 ```
 
-`memory.md` is intentionally readable and directly editable by the user. The agent may propose and apply focused updates after a relevant interaction, recording the source conversation/event identifier and update time in the document. It must preserve the user's content, avoid rewriting unrelated sections, and tell the user when it changes a durable preference, thesis, or decision summary.
+The TUI and the agent runtime stay thin. Every deterministic service must be callable and testable without an LLM, LangGraph, Webull, or the TUI. The graph imports services; services never import the graph.
 
-### Memory contract
+### 5.2 Why some brief "agents" are services
 
-`memory.md` may contain:
+The brief describes market-data, portfolio, and execution *agents*. In this plan they are deterministic services that run as graph nodes, with no LLM inside:
 
-- Stable investment goals, horizon, preferences, and communication style.
-- Preferred strategies, instruments, watchlists, and research interests.
-- Active user theses, including their status, review date, and linked reports.
-- Open questions and concise summaries of decisions made in prior conversations.
-- References to the active structured investment-policy version and generated artifacts.
+- **Market data:** the December 2025 cached-chain incident from the design conversation shows that staleness checks must be code that cannot be talked out of a rejection.
+- **Portfolio:** holdings and cost basis are facts to retrieve, not things to interpret.
+- **Execution:** an LLM must never hold an order-placement tool (section 15).
 
-`memory.md` must not be used as the authority for:
+This removes model calls from paths where they only add cost, latency, and a chance of a changed number. The LLM roles receive these services' typed outputs.
 
-- Current holdings, cash, positions, prices, buying power, tax lots, or market status.
-- Binding portfolio limits or policy rules.
-- An approval to execute, an open order, a fill, or any broker status.
-- Credentials, API keys, tokens, or other secrets.
+### 5.3 Graph flow
 
-Those facts always come from the authoritative portfolio, policy, market-data, and execution services at the time of analysis or execution.
+Read-only work runs in parallel. Anything that writes or depends on earlier results runs in sequence.
 
-### Context assembly
-
-Before each agent turn, a `MemoryService` assembles a bounded context packet:
-
-1. System safety rules and tool permissions.
-2. Relevant excerpts from the user's `memory.md`.
-3. The active policy identifier and a compact policy summary.
-4. Recent messages plus a layered summary of older conversation when available.
-5. The current user request.
-
-The service selects relevant sections rather than blindly injecting the entire file. For a material recommendation or any trade plan, the workflow additionally fetches fresh structured portfolio and market data; it never relies on remembered values.
-
-### Initial `memory.md` template
-
-```md
-# Investor Memory
-
-## Stable preferences
-- Objective:
-- Investment horizon:
-- Preferred strategy and instruments:
-- Risk/communication preferences:
-
-## Current policy reference
-- Active policy version:
-- Execution mode: direct instruction and explicit confirmation only
-
-## Active theses and open questions
-- Thesis:
-  - Status:
-  - Last reviewed:
-  - Linked report:
-
-## Recent decisions
-- YYYY-MM-DD: Decision summary. Source: conversation/event ID.
+```text
+START
+ -> load_context            (svc: memory.md excerpts, active limits, portfolio summary)
+ -> parse_thesis            (LLM, strong tier: Thesis + Claims, section 7)
+ -> confirm_claims          (interrupt: Firas confirms or edits the parsed claims)
+ -> fan-out, read-only, in parallel:
+      market_data           (svc: quote, chain, history; validated and labeled)
+      portfolio             (svc: holdings, exposure, overlap with idea)
+      research              (LLM, research protocol, bull/bear evidence per claim)
+      macro                 (LLM over data tools: rates, Fed path, credit, sector)
+ -> data_gate               (svc: stale or inconsistent data ends the run with an explanation)
+ -> quant                   (svc core calcs + LLM quant analyst choosing and explaining tools)
+ -> instrument_selection    (svc: candidates, hard filters, scored comparison table)
+ -> critic                  (LLM, strong tier, ideally a different model family)
+ -> decision                (LLM, strongest tier: objection ledger and outcome)
+ -> size_and_limits         (svc: final sizing; hard limits that no LLM can override)
+ -> render_ticket           (svc: ticket + journal entry written at recommendation time)
+ -> approval                (interrupt: approve / edit / reject)
+ -> if execution disabled:   journal "recommended, placed manually / not placed"
+    if execution enabled:    revalidate -> execution gateway -> reconcile -> journal
+END
 ```
 
-The user can inspect or edit this file at any time through the filesystem; the TUI should additionally support `memory show`, `memory edit`, and `memory history` commands. The system must parse and preserve unrecognized user-authored sections.
+An edit at `approval` goes back to `size_and_limits` for changes to size or price. It goes back to `instrument_selection` for a change of structure. Either way, a fresh ticket is rendered and approved again.
 
-## 8. Agent and tool design
+### 5.4 Framework decision
 
-Keep agents few, narrow, and accountable.
+LangGraph for orchestration, LangChain model integrations so each role can use a different provider. Reasons:
 
-1. **Orchestrator**: identifies the user's intent, determines required specialists, asks for essential missing information, and assembles the final response. It cannot directly submit orders.
-2. **Portfolio-data specialist**: retrieves holdings, cash, positions, exposures, and portfolio history.
-3. **Research specialist**: gathers public evidence under a fixed research protocol; returns source-backed claims, counterevidence, dates, and confidence—not a trading decision.
-4. **Quant specialist**: invokes deterministic analytics for return/risk estimates, scenario analysis, Black–Litterman views, optimization, and trade construction.
-5. **Policy-and-risk specialist**: evaluates allocation and trade plans against the investment policy and execution constraints.
-6. **Execution specialist**: presents an approved plan and invokes the execution gateway only after exact user confirmation and a fresh pre-trade validation.
+- Avoids lock-in to one model provider (the Claude Agent SDK and Google ADK were both considered).
+- The explicit graph matches the fixed pipeline above.
+- Parallel fan-out is native, and `interrupt()` / `Command(resume=...)` is a mature human-gate mechanism.
+- Checkpoints support resume and replay of past runs.
 
+Constraints this places on the design:
 
+- **Approval authority lives in the `approval` table, not in graph state.** A checkpoint or resumed interrupt is never evidence of approval (section 15).
+- **Interrupted nodes re-run from the top on resume,** so any side effect before an `interrupt()` must be idempotent.
+- **Graph state holds IDs** (`thesis_id`, `snapshot_id`, `ticket_id`, `evidence_ids`), not large records. Checkpoints are pruned on a retention schedule.
+- **Trade-path nodes run with `durability="sync"`.**
+- **Tracing stays local or self-hosted** (OpenTelemetry or a self-hosted tracer), since prompts contain personal financial data. Hosted LangSmith is off by default.
+
+## 6. Roles
+
+| Role | Kind | Model tier | Inputs | Outputs | Tool tier |
+| --- | --- | --- | --- | --- | --- |
+| Thesis parser (orchestrator job 1) | LLM | Strong | Raw thesis, memory excerpts, portfolio summary | `Thesis` with `Claim`s | Read |
+| Router (orchestrator job 2) | Graph edges | — | Thesis, intent | Which branches run | — |
+| Limits enforcer (orchestrator job 3) | Service | — | Candidates, portfolio, config | Pass/fail, max size | Analyze |
+| Market data | Service | — | Ticker, contracts | Labeled, validated data | Read |
+| Portfolio | Service | — | Account | Holdings, exposure, overlap | Read |
+| Research | LLM | Cheap for fetch/summarize, strong for synthesis | Claims | Evidence per claim (bull and bear), citations | Read |
+| Macro | LLM | Cheap or mid | Ticker, sector | Rates, Fed path, credit, sector notes with sources | Read |
+| Quant analyst | LLM over services | Strong | Validated data, claims | Tool choices, explanation of results | Analyze |
+| Critic | LLM | Strong, different family if available | Everything above | Objections with severity and evidence | Read |
+| Decision | LLM | Strongest | Everything above + critic output | Objection ledger, outcome, "what would change my mind" | Propose |
+| Execution gateway | Service | — | Approved `ticket_id` | Orders, fills, reconciliation | Execute |
+
+The quant analyst can choose which tool to run, propose new tools (section 10), and explain results. It cannot edit or override any computed value. The ticket reads numbers from tool outputs, not from the analyst's text.
 
 ### Tool permission tiers
 
+| Tier | Examples | Permission |
+| --- | --- | --- |
+| Read | Quotes, chains, history, portfolio, research | Available whenever relevant. |
+| Analyze | Pricing, Greeks, scenarios, instrument scoring, reports | Available whenever relevant. |
+| Propose | Create a thesis, ticket, or journal entry | Allowed; not executable. |
+| Execute | Submit, replace, or cancel broker orders | Execution gateway only, never an LLM. Requires execution enabled + approval row + fresh revalidation. |
 
-| Tier    | Examples                                           | Permission                                                               |
-| ------- | -------------------------------------------------- | ------------------------------------------------------------------------ |
-| Read    | portfolio state, market data, web research         | Available when relevant to a user request.                               |
-| Analyze | risk calculations, optimization, report generation | Available when relevant to a user request.                               |
-| Propose | create allocation/trade plans                      | Allowed, but not executable.                                             |
-| Execute | submit/cancel broker orders                        | Only after explicit confirmation of the exact plan and fresh validation. |
+## 7. Thesis and claim schema
 
+The parser turns free text into falsifiable claims. Firas confirms the parse before any research runs, because everything downstream is anchored to it.
 
+```python
+class Condition(BaseModel):
+    description: str                 # plain-language test
+    metric: str | None               # e.g. "segment_revenue_yoy:Institutional", "close_price"
+    operator: Literal["<", "<=", ">", ">=", "crosses", "event"] | None
+    threshold: float | str | None
+    source: str                      # where it will be observed, e.g. "10-Q", "Webull quote"
+    observe_by: date | None          # when it can first be checked
 
+class Claim(BaseModel):
+    id: str                          # "C1", "C2", ...
+    statement: str
+    kind: Literal["valuation", "fundamental", "flow", "macro", "event", "instrument"]
+    horizon: str                     # e.g. "through next earnings", "6-9 months"
+    confirm_if: list[Condition]
+    invalidate_if: list[Condition]   # at least one is required
+    user_confidence: Literal["low", "medium", "high"] | None
+    status: Literal["untested", "supported", "contradicted", "mixed", "insufficient_evidence"]
+    evidence_ids: list[str]
 
-## 9. Investment workflows
+class Thesis(BaseModel):
+    id: str
+    raw_text: str
+    tickers: list[str]
+    direction: Literal["bullish", "bearish", "neutral", "volatility"]
+    horizon: str
+    claims: list[Claim]
+    stated_instrument: str | None    # parsed as an "instrument" claim to be tested, not obeyed
+    parser_model: str
+    parser_prompt_version: str
+    confirmed_by_user_at: datetime | None
+```
 
+Rules:
 
+- Every claim needs at least one invalidation condition. The parser asks Firas when it cannot form one.
+- An instrument preference ("buy a long-dated call") is a claim to test against alternatives, not an instruction.
+- Claim status is set from cited evidence by the decision step, never by the parser.
 
-### Strategic allocation
+## 8. Quant design
 
-1. Obtain or confirm investment policy and current portfolio.
-2. Establish capital-market assumptions and a baseline allocation.
-3. Run constrained alternatives (for example, strategic target, risk parity, minimum variance, Black–Litterman).
-4. Compare risk, drawdown proxies, turnover, diversification, and constraint compliance.
-5. Create a proposal; only construct orders when directly requested.
+### 8.1 Core library (human-reviewed, fixed)
 
+Required before any live recommendation, each with known-value tests:
 
+- Black–Scholes(–Merton) price and Greeks (delta, gamma, vega, theta, rho), with dividends. Used mainly to translate between price and implied volatility.
+- Implied-volatility solver (bracketed Newton with bisection fallback). Tested by round-tripping prices and by agreement with Webull's reported `imp_vol` within tolerance. Differences are logged, not hidden.
+- American exercise: Cox–Ross–Rubinstein binomial tree, checked against the Black–Scholes limit for non-dividend calls.
+- Realized volatility: close-to-close, Parkinson, Garman–Klass, and Yang–Zhang estimators over several windows.
+- Break-even, payoff at expiry, and scenario grids over price × implied vol × time.
+- Probability measures, reported side by side and clearly labeled: risk-neutral (from implied vol) and realized-vol-based lognormal. Delta is only a rough proxy for the probability of finishing in the money.
 
-### Tactical thesis
+Test requirements: textbook price tables, put–call parity, monotonicity and bounds (call price rises with spot and vol, and stays between intrinsic and spot), IV round-trips, and tree convergence.
 
-1. Parse the user's thesis into concrete, falsifiable views and confidence levels.
-2. Research supporting and contradicting evidence using the research protocol.
-3. Translate validated views into explicit model inputs (including Black–Litterman views where appropriate).
-4. Quantify incremental portfolio impact and downside scenarios.
-5. Recommend no action when evidence, confidence, liquidity, or risk budget is insufficient.
+### 8.2 Extended models (agent-authored via the tool library, section 10)
 
+Added only when a situation calls for them: an SVI-fitted, arbitrage-checked volatility surface; local volatility (Dupire); stochastic volatility (Heston, SABR); finite-difference pricers; Monte Carlo for path-dependent payoffs; and GARCH-family or high-frequency realized-vol forecasts.
 
+### 8.3 Options knowledge to encode
 
-### Direct trade or rebalance
+These are rules of thumb that become computed checks, not assumptions:
 
-1. Retrieve a fresh portfolio and market snapshot.
-2. Generate an exact draft trade plan.
-3. Run policy, buying-power, liquidity, market-hours, and order-rule validation.
-4. Display the plan, estimated impact/costs, warnings, and data timestamp.
-5. Require exact confirmation.
-6. Revalidate immediately before submission, execute through the broker gateway, and reconcile results.
+- **Leverage tradeoff:** far out-of-the-money calls give more percentage leverage but carry more volatility premium and a higher chance of expiring worthless. Deep in-the-money calls behave like stock and pay less "fear premium". A 0.40–0.50 delta middle zone is a starting hypothesis, computed per case.
+- **Post-crash implied vol:** near-dated implied vol is usually inflated most. Long-dated is often less inflated. Always compare across the term structure.
+- **Earnings ramp and crush:** concentrated in near-dated options. Long-dated contracts are only mildly affected. Do not assume the volatility premium paid now is protected into earnings.
+- **Spreads:** call spreads reduce vega exposure and cost, cap upside, and may fill worse in thin chains (two legs).
+- **Exits:** set the target before entry, consider scaling out (for example, sell half after the contract doubles), and avoid holding into the final months when time decay accelerates.
 
+### 8.4 Instrument selection (auditable)
 
+Deterministic, with the LLM only explaining the result:
 
-## 10. Research protocol
+1. **Generate candidates:**
+   - Always include "shares only" and "no trade".
+   - Bullish theses: long calls across expiries that cover the thesis horizon with margin to spare, at deltas of about 0.30–0.80, plus vertical call spreads on liquid strikes.
+   - Bearish theses: the mirror set, using puts.
+   - Add or size up shares as an alternative to any option.
+2. **Hard filters** (configured and versioned):
+   - Quote age.
+   - Minimum open interest and volume.
+   - Maximum bid–ask spread as a percentage of mid.
+   - Expiry at least the thesis horizon × a buffer, so the exit plan avoids the final months.
+   - Maximum loss within the premium-at-risk limit.
+3. **Metrics per candidate:**
+   - Debit and maximum loss.
+   - Break-even, and the move required as a percentage and in standard deviations.
+   - Implied vol versus realized and forecast vol (ratio and spread), and its position on the term structure.
+   - Delta, vega, and theta per dollar.
+   - Leverage (delta × spot / premium).
+   - Payoff under the claim-derived bull, base, and bear scenarios.
+   - Both probability measures.
+   - A fill-risk score from spread and open interest.
+4. **Rank** with a transparent weighted score whose weights live in a versioned config file. Also show the Pareto-efficient set, so a single number does not hide tradeoffs.
+5. **Persist the full comparison table** (including filtered-out candidates and the filter that removed each) with the ticket.
 
-Every web/news research task must:
+### 8.5 Sizing
 
-- Prefer primary sources for company, economic, regulatory, and broker facts.
-- Record source URL, publisher, publication date, retrieval timestamp, and the claim supported.
-- Separate sourced facts from model inference and the user's stated opinion.
-- Seek relevant counterevidence for material investment claims.
-- Flag stale, conflicting, low-quality, or uncited inputs.
-- Never treat social/news sentiment alone as sufficient grounds for execution.
+- Sizing is a deterministic risk budget: premium at risk per idea, and a maximum percentage of the account in one name (stock plus option delta-equivalent exposure).
+- Kelly is shown only as an upper-bound reference using a fractional multiplier. The system cannot estimate edge, so Kelly is never the sizing input.
+- Unresolved material objections from the decision ledger apply a configured size haircut (section 11).
 
-The prompt and retrieval instructions implementing this protocol should be versioned and tested alongside the code.
+## 9. Thin chains and fill strategy
 
+Default buy-side limit-walk for options (mirror it for sells):
 
+1. Compute `max_price = min(ask, model_fair_upper, budget_cap)`.
+   - `model_fair_upper` prices the contract at the higher of current implied vol and the realized-vol forecast, plus a configured tolerance.
+2. Start at mid. Step by `max(tick, k × spread)` with `k` around 0.10, waiting a configured interval between steps.
+3. Re-anchor to the new mid if the quote moves, but never above `max_price`. If the underlying moves more than a configured percentage, stop and revalidate.
+4. Limit orders only, day duration, no market orders on options, and a maximum step count.
+5. **On exhaustion:** cancel, report no-fill with the last quote, and propose alternatives: a higher-open-interest strike, a single leg instead of a spread, or shares.
 
-## 11. Execution and safety controls
+In recommend-only mode, the ticket prints this ladder so Firas can work the order by hand. The same algorithm later runs inside the execution gateway, which re-checks approval and limits on every replace.
 
-- No autonomous or scheduled trades.
-- The execution tool accepts only a persisted, approved `trade_plan` ID—not free-form LLM-generated orders.
-- Approval is bound to order details, expiry, portfolio snapshot, and proposal version.
-- Pre-trade validation is repeated immediately before submission.
-- Use idempotency keys for all broker order requests.
-- Maintain configurable limits for order value, daily turnover, position concentration, cash buffer, and asset-class exposure.
-- Add a global execution kill switch before enabling any live broker adapter.
-- Keep broker credentials outside prompts, logs, and database plaintext; use environment/secret management.
-- Reconcile submitted orders and fills into portfolio state; surface partial fills and failures clearly.
+## 10. Persistent tool library (agent-authored quant tools)
 
+### 10.1 Layout
 
+```text
+src/thesis_system/quant/core/        # human-written, fixed (section 8.1)
+src/thesis_system/quant/library/     # promoted agent-written tools
+tools_scratch/                       # untested drafts (gitignored)
+tools/INDEX.md                       # human-readable registry, generated
+tools/registry.yaml                  # machine-readable: id, version, hash, I/O schema, assumptions, status
+```
 
-## 12. Delivery phases
+One module per tool. Each module has a docstring stating inputs, outputs, units, assumptions, and known limits.
 
+### 10.2 Workflow
 
+1. The agent searches the registry (by name, description, and I/O schema) before writing anything.
+2. If no suitable tool exists, it writes one in `tools_scratch/` and runs it in the sandbox.
+3. The tool must pass the gate (10.3) before promotion.
+4. Promotion requires Firas's review before the tool can feed a live recommendation **[Q4]**. Until then it can be used only in clearly labeled exploratory analysis.
 
-### Phase 0 — Project foundation
+### 10.3 Testing gate
 
-- Establish Python project structure, configuration, local PostgreSQL setup, and test framework.
-- Define domain models, service interfaces, error taxonomy, and audit-event format.
-- Define a versioned investment-policy schema.
-- Create the per-user workspace structure, `memory.md` template, and `MemoryService` context assembly.
-- Implement focused, auditable memory updates and TUI commands to inspect/edit memory.
-- Build an initial scripted TUI chat loop.
+A tool is promoted only when all of these pass:
 
-**Exit condition:** A local session can load a sample portfolio and policy, retrieve relevant durable user context from `memory.md`, log a user request, and persist state safely.
+- **Known-value tests** supplied with the tool, plus property tests (parity, bounds, monotonicity, symmetry where relevant).
+- **Cross-check against the core library** wherever the two overlap. For example, an SVI-surface pricer must reproduce market prices within tolerance at fitted points and agree with Black–Scholes where it reduces to it.
+- **Deterministic output** under fixed seeds and identical inputs.
+- **Static checks:** type check, lint, and no imports outside an allowlist (numpy, scipy, pandas, polars, the core library).
+- **The tests themselves are reviewed.** A tool that ships with weak tests is not promoted.
 
-### Phase 1 — Portfolio intelligence without a broker
+### 10.4 Sandbox
 
-- Implement manual/sample portfolio imports and the generic instrument model.
-- Implement market-data and paper-broker interfaces with deterministic fixtures.
-- Implement equities/ETFs analytics: allocation/exposure, returns, volatility, correlations, and scenario analysis.
-- Implement report artifacts (Markdown first; CSV/JSON as supporting formats).
+Agent-written code runs in a Docker container with:
 
-**Exit condition:** The user can request a portfolio analysis and receive a source/data-timestamped local report.
+- no network;
+- no credentials or environment secrets mounted;
+- read-only mounts of the Parquet cache and the core library;
+- a non-root user with dropped capabilities and a read-only root filesystem except a scratch volume;
+- CPU, memory, and wall-time limits.
 
-### Phase 2 — Agentic research and allocation proposals
+Results return as JSON over stdout and are schema-validated by the host.
 
-- Add ADK orchestration and the research, portfolio, quant, and risk-policy specialists.
-- Implement the research protocol and citation persistence.
-- Add constrained optimization, baseline strategies, Black–Litterman views, and trade-plan generation.
-- Add evaluation fixtures for strategic and tactical user requests.
+### 10.5 Code that stays human-written
 
-**Exit condition:** The system produces explainable, constraint-compliant proposals from natural-language requests without placing trades.
+These components are never written or modified by an agent:
 
-### Phase 3 — Execution-grade paper trading
+- Execution gateway, broker adapters, and the limit-walk.
+- Hard risk limits, sizing, and their configuration loader.
+- Market-data validation and the cache freshness rules.
+- Approval binding, kill switch, and journal and audit writers.
+- The quant core library (section 8.1).
+- The sandbox runner and the promotion gate.
 
-- Implement approval workflow, pre-trade controls, idempotency, audit views, and kill switch.
-- Complete paper-broker execution, fill simulation, and reconciliation.
-- Test rejected, stale, duplicate, partially filled, and failed orders.
+### 10.6 Provenance
 
-**Exit condition:** A user can explicitly approve a simulated plan and trace the complete lifecycle from request to reconciled fills.
+Every result records the tool id, version, content hash, and git commit. A past ticket can be re-run with exactly the tools that produced it. Demoting a tool flags every journal entry that used it.
 
-### Phase 4 — Webull integration
+## 11. Critic and decision steps
 
-- Obtain Webull developer credentials and verify available account, market-data, and trading environments.
-- Implement Webull adapters for authentication, account state, market data, orders, and broker events.
-- Test in the lowest-risk available environment with strict exposure limits.
-- Enable live execution only after a deliberate configuration change and end-to-end reconciliation tests.
+### 11.1 Critic
 
-**Exit condition:** A direct user instruction can generate, approve, submit, and reconcile a bounded live order through Webull.
+- Receives everything: claims, evidence, quant results, comparison table, and portfolio context.
+- Must argue the opposite case. Each objection carries a severity (`fatal`, `material`, `minor`), the claim or ticket field it targets, and evidence IDs or an explicit "inference" label.
+- Runs on a different model family from the decision step when one is available, to reduce shared blind spots.
 
-### Phase 5 — Expand asset support
+### 11.2 Decision
 
-- Add asset classes one at a time behind capability flags.
-- Implement the requisite data models, analytics, risk limits, and test scenarios before recommendations or execution are enabled.
+- Runs on the strongest available model.
+- Gives each objection a disposition:
+  - `accepted`: the trade changes, with how;
+  - `rebutted`: requires cited evidence IDs;
+  - `unresolved`: the open question and what would settle it.
+- Outcome is one of: `proceed`, `proceed_modified` (structure or size changed), `wait_for_evidence` (names the evidence and a review date), or `reject`.
+- Must state what would change its mind, and its reasoning is written to the journal.
 
+### 11.3 Deterministic hooks
 
+- A `fatal` objection that is not rebutted with evidence forces `wait_for_evidence` or `reject`.
+- Each unresolved `material` objection applies a configured size haircut.
+- Evidence weighting uses explicit source tiers: primary filings and exchange data, then reputable press, then analysts, then social. It also considers recency and whether the item is fact or inference. The decision must cite evidence, not adjectives.
 
-## 13. Testing and evaluation
+### 11.4 Rubber-stamp tests (evaluation suite)
 
-- Unit-test all financial calculations, constraints, order construction, and state transitions.
-- Use deterministic market-data fixtures for reproducible tests.
-- Maintain scenario-based agent evaluations: ambiguous requests, conflicting evidence, stale data, constraint violations, unsupported assets, and execution failures.
-- Backtest deterministic portfolio methodologies separately from LLM behavior.
-- Require every proposal to pass structural checks: source attribution where research is used, data freshness, policy version, risk results, and warnings.
+- **Planted-flaw theses** (earnings in two days with implied vol far above realized, zero open interest, position over the name limit) must end in `reject` or `wait_for_evidence`.
+- **Objection-strength sensitivity:** the same case with strong versus weak critic objections must produce materially different outcomes or sizes.
+- **Direction flip:** a thesis and its inverse on the same data must not both `proceed` at full size.
+- **Structural checks:** every objection has a disposition, every `rebutted` cites evidence, and every ticket shows the full ledger.
+- **Proceed-rate monitoring:** an alarm fires when the share of `proceed` outcomes over recent runs exceeds a configured threshold.
 
+## 12. Trade ticket
 
+Every ticket contains:
 
-## 14. Decisions already made
+- Thesis claims with their confirm and invalidate conditions and current status.
+- Chosen instrument, strike, expiry, and quantity, plus the full comparison table (including "shares only").
+- Limit price, fill ladder (section 9), and quote timestamps.
+- Position size, maximum loss in dollars and as a percentage of the account, and post-trade concentration.
+- Implied vol paid versus realized and forecast vol; break-even.
+- Exit plan: target, scale-out rule, time stop, and invalidation triggers.
+- The full critic objection ledger with decision dispositions, shown in full and never summarized away.
+- Decision outcome and "what would change my mind".
+- Provenance: data snapshot ID, tool versions, model and prompt versions.
+- The standing disclaimer: the system checks execution, not whether the thesis is right.
 
-- Personal-use tool.
-- End-to-end architecture, delivered in safe phases.
-- Chat-first TUI; optional local report-file output.
-- Direct-instruction-only behavior; no autonomous trading or monitoring.
-- Broad eventual support for Webull-tradable assets, with stocks/ETFs prioritized.
-- Tax-lot data model now; tax optimization deferred.
-- Public web/news research with explicit prompts and consistency controls.
-- Per-user, folder-backed `memory.md` for editable conversational continuity; it is never authoritative portfolio or execution state.
-- Google ADK, Python, PostgreSQL, and Webull are the current default technology choices.
+## 13. Data and brokerage layer (Webull)
 
+### 13.1 Verified on November 30, 2026 (re-check before building)
 
+- **Official Python SDK:** `webull-openapi-python-sdk`, Python 3.8–3.14. It covers trading (stocks, options, futures, crypto), HTTP market data, real-time MQTT streams, and gRPC order events.
+- **Option snapshot** (`get_option_snapshot`) returns bid/ask, last, volume, and per the official sample also `imp_vol` and Greeks (delta, gamma, theta, vega, rho).
+  - Up to 20 symbols per query, about 60 requests per minute.
+  - Option history bars are rate-limited to about 1 request per second.
+  - Option market data requires a market-data subscription.
+- **Official MCP server:** `webull-inc/webull-openapi-mcp`.
+  - Includes order-placement tools (`place_option_single_order`, `place_option_strategy_order`, and others).
+  - Defaults to the UAT sandbox.
+  - Supports `WEBULL_TOOLSETS` to exclude trading.
+- **Test credentials:** public test credentials and a sandbox (`uat`) environment exist.
 
-## 15. Open decisions before implementation
+### 13.2 Decisions
 
-1. Select the initial LLM provider/model configuration for ADK and define a cost/latency budget.
-2. Choose the initial market-data source before Webull credentials are available (free source, delayed data acceptable, or another provider).
-3. Define the first investment-policy defaults: benchmark, max single-stock allocation, cash reserve, maximum turnover, and allowed instruments.
-4. Decide whether the first deployment is entirely local or local application plus a hosted database/secret manager.
-5. Confirm whether imported portfolio data will initially be entered manually, uploaded from a CSV, or retrieved from an existing brokerage export.
+- **The system uses the official Python SDK directly** inside deterministic services. No agent is given the Webull MCP server, because its trading tools would bypass the execution gateway.
+- Firas may use the MCP server interactively in his editor for exploration, with `WEBULL_TOOLSETS=market-data,instrument`.
+- **Only official Webull packages.** Unofficial Webull MCP servers and SDKs are banned. Pin versions and review release notes before upgrading.
+- **Sandbox smoke test only:** UAT is used to check order plumbing before execution is ever enabled. There is no paper-trading period.
+- **Compute IV and Greeks ourselves as well,** and log disagreement with Webull's values beyond tolerance.
+- **A second source cross-checks the underlying price** and backs up history **[Q6]**. Filings come from SEC EDGAR.
 
+### 13.3 Validation rules (market-data service)
+
+- Every record carries `source`, `retrieved_at`, `as_of`, and a label: `live` or `cached_historical`.
+- Reject live quotes and chains older than a configured age during regular trading hours.
+  - Outside trading hours, data is labeled "market closed, last quote at …" and is allowed for analysis only.
+  - Limit prices must be refreshed before any order.
+- Reject a chain whose embedded underlying price disagrees with the live quote beyond a tolerance. This is the December 2025 snapshot failure from the design conversation.
+- Cross-check the underlying price against the second source.
+- Flag crossed or locked markets, zero bids, and missing open interest.
+- The quant core refuses inputs that are not labeled `live` (for current pricing) or `cached_historical` (for history).
+
+### 13.4 Historical cache
+
+- **Storage:** Parquet partitioned by ticker and interval, queried with DuckDB. DuckDB also computes which date ranges are missing before any API call.
+- **Cached:** daily and intraday history, corporate actions, and past earnings dates.
+- **Never cached as current:** quotes, chains, bid/ask, and implied vol.
+- **Adjustments:** raw prices and corporate actions are stored separately so adjustments can be recomputed. A new split or dividend invalidates the affected ranges.
+- **Provisional sessions:** the last few sessions are treated as provisional and refreshed.
+- **Option history is captured by us.** Every chain the system fetches for a recommendation is saved as a snapshot, which also feeds the journal and the backtest.
+
+## 14. Storage and domain model
+
+### 14.1 Stores [Q3]
+
+| Store | Contents | Why |
+| --- | --- | --- |
+| SQLite (single file, WAL mode) | LangGraph checkpoints, theses, claims, evidence, tickets, approvals, execution events, append-only audit log | Transactions and constraints for approvals and idempotency, with no server |
+| Parquet + DuckDB | Market history, chain snapshots | Columnar analytics and gap detection |
+| Markdown + git (separate private repo) | Trade journal, `memory.md`, reports | Readable and diffable, with history |
+| Markdown/YAML in the code repo | Tool index and registry | Reviewed alongside code |
+
+This replaces v1's PostgreSQL choice: the brief rules out a database server. Markdown alone cannot safely hold approval state and idempotency keys, so SQLite holds those, and the journal is rendered from the same records.
+
+Personal data (journal, memory, reports, snapshots) lives in a `workspace/` directory that is its own private git repo and is gitignored by the code repo. The code can then be shared without exposing positions.
+
+### 14.2 Records
+
+| Record | Purpose |
+| --- | --- |
+| `risk_config` | Versioned hard limits, filters, scoring weights, sizing haircuts |
+| `instrument` | Symbol, type, exchange, contract terms, supported capabilities |
+| `account` / `position` / `tax_lot` | Broker state, cost basis, cash |
+| `market_snapshot` | Timestamped quote, chain, and history references with source labels |
+| `thesis` / `claim` | Section 7 |
+| `research_evidence` | Source URL, publisher, published and retrieved timestamps, supported claim, tier, fact/inference |
+| `quant_result` | Inputs, outputs, tool id/version/hash |
+| `candidate_comparison` | Full instrument table, including filtered candidates |
+| `objection` / `decision` | Critic objections, dispositions, outcome, "what would change my mind" |
+| `ticket` | Section 12, with a content hash |
+| `approval` | Ticket hash, expiry, snapshot ID, approver action, timestamp |
+| `execution_event` | Broker request, idempotency key, broker order ID, fills, reconciliation |
+| `journal_entry` | Markdown entry with a structured header, linked to the ticket |
+| `tool_version` | Registry entry and gate results |
+| `audit_event` | Immutable log of instructions, tool calls, decisions, approvals, failures |
+
+## 15. Execution and safety controls
+
+- **Execution starts disabled.** Enabling it is a deliberate config change (`execution.enabled`), recorded in the audit log, and not a rebuild.
+- **No autonomous orders.** Every order traces to an approval of an exact ticket hash.
+- **The execution gateway accepts only a persisted `ticket_id`.** It verifies an unexpired approval bound to that ticket hash and snapshot, re-runs data validation and all limits, then submits with an idempotency key. Resumed or replayed graph steps therefore cannot double-submit.
+- **Hard limits live in versioned config, enforced in code, and cannot be changed by any agent:**
+  - maximum dollars per trade;
+  - maximum premium at risk per idea;
+  - maximum share of the account in one name (stock plus option delta-equivalent);
+  - maximum daily order count and notional;
+  - no short-premium strategies.
+
+  Default values are set in **[Q7]**.
+- **Global kill switch,** checked on every gateway call.
+- **No LLM ever holds a broker trading tool.**
+- **Credentials** come from the environment or OS keychain, never from prompts, logs, or the database. The sandbox never sees them.
+- **Reconciliation:** submitted orders and fills reconcile into portfolio state. Partial fills, rejections, and replaces are surfaced clearly.
+- **Overtrading guard:** the TUI shows the count of tickets and trades this week, and the configured daily order limit applies.
+
+## 16. Trade journal
+
+Written automatically when a ticket is rendered, whether or not the trade is placed. Example file: `workspace/journal/2026-11-30-SNEX-<ticket-id>.md`.
+
+```md
+---
+ticket_id: ...
+thesis_id: ...
+ticker: SNEX
+structure: long_call
+strike: ...
+expiry: 2027-07-16
+quantity: ...
+underlying_at_rec: ...
+bid_at_rec: ...
+ask_at_rec: ...
+iv_paid: ...
+realized_vol_ref: ...
+max_loss: ...
+outcome: proceed | proceed_modified | wait_for_evidence | reject
+placed: manual | gateway | not_placed
+exit_iv: null
+exit_price: null
+---
+## Thesis and claims
+## Evidence summary (with sources)
+## Instrument comparison
+## Critic objections and dispositions
+## Decision reasoning and what would change my mind
+## Exit plan and invalidation conditions
+## Review log
+```
+
+Exit price and exit implied vol are filled in when Firas records an exit or runs a review **[Q8]**.
+
+## 17. Per-user conversational memory
+
+Carried over from plan v1, simplified for a single user:
+
+- `workspace/memory.md` holds stable goals, preferences, communication style, active theses with status and review dates, open questions, and recent decision summaries with source IDs.
+- It is never the authority for holdings, cash, prices, limits, approvals, orders, or credentials.
+- Before each run, `load_context` assembles a bounded context packet: safety rules, relevant memory excerpts, the active risk-config version, a recent-conversation summary, and the request.
+- The agent may propose focused memory edits. It records source and time, preserves user-authored sections, and says when a durable preference or thesis changed.
+- TUI commands: `memory show`, `memory edit`, `memory history`.
+
+## 18. Research protocol
+
+Every research task must:
+
+- Prefer primary sources: filings, earnings materials, exchange data, and Form 4 insider filings.
+- Record URL, publisher, publication date, retrieval timestamp, source tier, and the claim supported.
+- Separate sourced fact, model inference, and the user's opinion.
+- Seek counterevidence for every material claim; the critic gets this list too.
+- Flag stale, conflicting, low-quality, uncited, or paywalled-and-unverified inputs.
+- Never treat news or social sentiment alone as grounds for a trade.
+
+Prompts and retrieval instructions are versioned and covered by evaluations.
+
+## 19. Models
+
+Provider and model choices are open. The structure is tiered:
+
+| Tier | Roles | Selection criterion |
+| --- | --- | --- |
+| Strongest | Decision | Accuracy on the rubber-stamp and fixture evals |
+| Strong | Thesis parser, quant analyst, critic (ideally a different family from decision) | Accuracy on the parse and objection evals |
+| Cheap/fast | Document fetching, summarization, extraction, macro data notes | Cost and latency at acceptable extraction accuracy |
+
+Choose from measured results on this system's own eval set, not reputation. Re-check which models are currently available when implementing. Each role's model is configured independently through LangChain integrations.
+
+## 20. Testing and evaluation
+
+- **Unit tests** for all of the quant core, sizing, limits, validation rules, the limit-walk, and state transitions (required before live recommendations).
+- **Property tests** for pricing invariants.
+- **Deterministic fixtures:** frozen market snapshots, including the SNEX fixture (section 4), a stale-chain fixture reproducing the December 2025 incident, and a thin-chain fixture.
+- **Agent evals:**
+  - parse quality (claims are falsifiable and each has an invalidation condition);
+  - research citation coverage;
+  - critic coverage of known objections;
+  - the rubber-stamp suite (section 11.4);
+  - unsupported-instrument handling.
+- **Sandbox smoke test:** place, replace, and cancel against Webull UAT before enabling execution.
+- **Minimum viable backtest** (forward test of logged recommendations):
+  - For each ticket, mark the recommended structure (at mid, and conservatively at bid) at fixed horizons (for example 5, 20, and 60 trading days) and at exit or invalidation.
+  - Compare against baselines with the same dollars at risk: no trade, shares only, and an at-the-money call with the same expiry.
+  - Track implied vol paid versus at exit, how often invalidation conditions fired, and fill realism.
+  - A one-week sample is far too small to show edge. Its purpose is to catch process bugs and calibrate the tooling.
+
+## 21. Roadmap
+
+Each phase has an exit condition. No phase enables execution until phase 7.
+
+**Phase 0 — Foundation.**
+
+- Python project (uv, ruff, mypy, pytest), config loading, SQLite schema and migrations, and the audit-event format.
+- Domain models, `workspace/` repo layout, and the `memory.md` template.
+- TUI skeleton.
+
+*Exit:* a session loads config and a sample portfolio, logs a request, and persists state.
+
+**Phase 1 — Data layer.**
+
+- Webull SDK adapter (read-only), second source, and validation rules.
+- Parquet/DuckDB cache with gap detection, and chain snapshot capture.
+
+*Exit:* a UAT smoke test plus stale-chain and thin-chain fixtures are rejected or flagged correctly.
+
+**Phase 2 — Quant core.**
+
+- Section 8.1, with known-value and property tests.
+- Instrument selector and sizing (8.4–8.5).
+
+*Exit:* given the SNEX fixture, the comparison table and sizing are produced with no LLM involved.
+
+**Phase 3 — Thesis intake and research.**
+
+- LangGraph graph: thesis parser, claim confirmation interrupt, parallel fan-out (market data, portfolio, research, macro), and data gate.
+
+*Exit:* the SNEX thesis parses into claims, each with sourced evidence.
+
+**Phase 4 — Critic, decision, ticket.**
+
+- Objection ledger, deterministic hooks, ticket rendering, and journal writer.
+- Rubber-stamp eval suite.
+
+*Exit:* the SNEX fixture meets every pass criterion in section 4.
+
+**Phase 5 — Recommend-only week on the real account.**
+
+- Execution disabled. Every ticket is journaled with prices at recommendation time. Firas places orders himself, or not.
+
+*Exit:* a week of journaled recommendations.
+
+**Phase 6 — Review.**
+
+- Forward-test the logged tickets against the baselines (section 20) and fix process issues found.
+
+*Exit:* Firas decides whether to enable execution.
+
+**Phase 7 — Human-gated execution.**
+
+- Gateway, approval binding, limit-walk, idempotency, kill switch, and reconciliation.
+- Enabled by a deliberate config change, with hard limits.
+
+*Exit:* one bounded live order goes from approval through reconciled fill.
+
+**Phase 8 — Agent-authored tool library.**
+
+- Sandbox, registry, promotion gate, and review flow (section 10). Start with the SVI surface and a realized-vol forecaster.
+
+*Exit:* a promoted tool is reproducible from provenance, and a deliberately buggy tool is blocked by the gate.
+
+**Phase 9 — Strategic allocation [Q1].**
+
+- v1's allocation workflow: risk parity, minimum variance, and Black–Litterman views from confirmed theses, producing proposals but not orders by default.
+
+**Phase 10 — Expand asset and strategy support.**
+
+- One capability flag at a time, each with data, analytics, limits, and tests first.
+
+## 22. Risks
+
+- **False confidence:** a polished ticket can make a weak thesis feel validated. Mitigation: the claim-status display, the full objection ledger, and the standing disclaimer.
+- **Silent bad data:** confident wrong prices. Mitigation: the data gate, labels, a second-source cross-check, and IV agreement checks.
+- **Model agreement bias:** mitigated by the critic on a different model family, the deterministic hooks, and the rubber-stamp evals.
+- **Buggy saved tools:** mitigated by the promotion gate, review, provenance, and demotion flags.
+- **No edge:** do not interpret good process as good returns.
+- **Overtrading:** easy execution invites more trades. Mitigation: the daily order limit and the weekly count in the UI.
+- **Dependency supply chain:** pin and hash-lock dependencies, use only official broker packages, and review updates to the LLM and broker SDKs.
+- **Privacy:** prompts and traces contain positions. Keep tracing local and keep personal data in a separate private repo.
+
+## 23. Decisions made
+
+- **Personal-use** and single user.
+- **Python everywhere in v1.** Rust is not used yet.
+- **LangGraph** for orchestration, with LangChain model integrations so each role can use a different provider. The Claude Agent SDK and Google ADK were considered and not chosen.
+- **Direct-instruction only.** There is no autonomous trading or monitoring.
+- **Recommend-only first week; no paper-trading period;** Webull UAT for a plumbing smoke test only.
+- **Human approval** on every order, with hard limits that agents cannot override.
+- **Webull official SDK** for data and orders. No agent gets broker MCP trading tools.
+- **Storage:** Parquet + DuckDB for history; Markdown + git for the journal, memory, and tool index; Docker sandbox with no network or credentials for agent-written code.
+- **Quant testing:** unit tests against known values are required before live recommendations.
+- **Tax-lot data model** now; tax optimization later.
+
+## 24. Open questions
+
+Questions for Firas (the current working assumption is in bold):
+
+- **[Q1] Scope:** **Thesis-to-trade is the primary product; v1's strategic allocation becomes phase 9.**
+- **[Q2] Options strategies in v1:** **Long calls and puts plus vertical debit spreads, opening and closing only; no short premium.**
+- **[Q3] Transactional storage:** **SQLite for state, approvals, and audit**, replacing PostgreSQL.
+- **[Q4] Agent-tool promotion:** **Firas's review is required before a new tool feeds a live recommendation.**
+- **[Q5] Interface:** **Textual TUI.**
+- **[Q6] Second data source and budget** for the cross-check, history backup, and research (for example, free sources versus a paid market-data API).
+- **[Q7] Hard-limit defaults:** maximum dollars per trade, maximum premium at risk per idea, and maximum share of the account in one name.
+- **[Q8] Exit management:** **an on-demand `review` command that checks open positions against their exit plans and invalidation conditions when Firas runs it; no background monitoring.**
+
+Design questions still to settle during implementation:
+
+- Exact scoring weights and filter thresholds for instrument selection, to be calibrated on fixtures and recommend-only week data.
+- Limit-walk parameters (step fraction, interval, maximum steps) per liquidity bucket.
+- Checkpoint and snapshot retention periods.
+- Whether claim confirmation (section 7) should be skippable for simple direct-trade requests.
+
+## 25. Caveats
+
+This is a design document, not financial advice. Market figures and dates came from unverified web searches during the design conversation and must be re-checked. No SNEX implied volatility or premium figures have been computed yet.
