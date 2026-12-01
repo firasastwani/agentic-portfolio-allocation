@@ -1,0 +1,38 @@
+# Non-secret application settings. Secrets (API keys) go in .env, never here.
+
+[webull]
+region = "us"
+# Override the API host, e.g. to point at the Webull UAT sandbox.
+# api_endpoint = ""
+
+# Each tier names a model in LangChain's "provider:model" format, plus optional
+# provider parameters. The provider's API key is read from its usual env var
+# (OPENAI_API_KEY, ANTHROPIC_API_KEY, ...). Choose models by measured accuracy
+# and cost on this system's evaluations (plan section 14).
+[models.tiers.strongest]
+model = "openai:gpt-6.2-astra"
+params = { use_responses_api = true }
+
+[models.tiers.strong]
+model = "openai:gpt-6.2-sol"
+params = { use_responses_api = true }
+
+[models.tiers.cheap]
+model = "openai:gpt-6-luna"
+params = { use_responses_api = true }
+
+# Code-specialized model for the quant agent, which writes and repairs its own tools.
+[models.tiers.code]
+model = "openai:gpt-5.3-codex"
+params = { use_responses_api = true }
+
+[models.agents]
+orchestrator = "strong"
+market_data = "cheap"
+research = "strong"
+macro = "cheap"
+portfolio = "cheap"
+quant = "code"
+critic = "strong"     # ideally a different model family from the decision agent
+decision = "strong"   # move to "strongest" only if evaluations justify the cost
+execution = "cheap"

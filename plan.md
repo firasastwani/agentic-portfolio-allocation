@@ -70,12 +70,12 @@ It does not do analysis itself. Its risk-limit enforcement is hard-coded and rea
 | Agent | Job | Model tier (section 14) | Safety boundary inside its tools |
 | --- | --- | --- | --- |
 | Market data | Owns every data feed. Returns timestamped, source-tagged data and rejects stale data automatically. | Cheap/fast | Validation rules (8.3) run inside the fetch tools. A rejected record never reaches the agent as usable data. |
-| Quant | Prices options and computes Greeks, implied vol, the vol surface, break-evens, and scenario payoffs. **Writes whatever tool the situation needs, saves it to a permanent library, and reuses it** (section 7). | Strong | Agent-written code runs only in the Docker sandbox. Tools must pass the testing gate before they are saved. |
+| Quant | Prices options and computes Greeks, implied vol, the vol surface, break-evens, and scenario payoffs. **Writes whatever tool the situation needs, saves it to a permanent library, and reuses it** (section 7). | Code | Agent-written code runs only in the Docker sandbox. Tools must pass the testing gate before they are saved. |
 | Research | Reads filings, earnings materials, analyst notes where available, insider activity, and news. Summarizes bull and bear evidence for each claim. | Cheap for fetching, strong for synthesis | Follows the research protocol (19.2). |
 | Macro | Checks rates, Fed path, inflation, credit spreads, and sector context. | Cheap or mid | Read-only data tools. |
 | Portfolio | Knows current holdings, cost basis, and exposure, including concentration and overlap with the new idea. | Cheap/fast | Read-only account tools. |
 | Critic | Argues against the thesis and the proposed trade. Exists because language models drift toward agreeing with the user. Its output feeds the decision agent; it is never the end of the line. | Strong (ideally a different model family from the decision agent) | Read-only. |
-| Decision | Weighs the critic's objections against the evidence and reaches a decision (section 11). | Strongest available | Read and propose only. |
+| Decision | Weighs the critic's objections against the evidence and reaches a decision (section 11). | Strong to start; strongest if evaluations justify it | Read and propose only. |
 | Execution | Builds orders and, only with human approval, places them. Switched off for the first week (section 15). | Cheap/fast | Its only order tools take an approved `ticket_id` (section 9). It cannot form free-form orders. |
 
 Each agent is a LangGraph node with its own model and an explicit tool list. Agents receive and return typed (Pydantic) objects, not free text, wherever the output feeds another step.
@@ -427,7 +427,7 @@ In recommend-only mode the ticket prints this ladder so Firas can work the order
 
 Firas does not want the critic's concerns fired off into the void. A dedicated decision agent runs after the critic and reasons through the whole picture before any ticket exists.
 
-- **Model:** the strongest available, since this is the highest-stakes reasoning step.
+- **Model:** the highest-stakes reasoning step. It starts on the strong tier and moves to the strongest only if evaluations justify the cost (section 14).
 - **Inputs:** the most polished version of the thesis (claims with confirm and invalidate conditions), all data and research outputs, the quant results, the portfolio context, and the critic's full objections.
 - **Job:** brainstorm and reach a decision, not summarize. For each objection, say whether it is **accepted**, **rebutted with evidence**, or **unresolved**, and how that changes the trade.
 - **Outcomes:** proceed as proposed; proceed with a changed structure or size; wait for specific evidence; or reject.
@@ -520,13 +520,63 @@ exit_iv: null
 
 ## 14. Model choices
 
-- **Provider and model choices are TBD,** deferred by Firas. Each agent's model is swappable through LangChain.
-- **Working tier structure:**
-  - **Strongest:** the decision agent.
-  - **Strong:** orchestrator thesis parsing, quant, and critic. The critic ideally uses a different family from the decision agent.
-  - **Cheap/fast:** market data, portfolio, execution, document fetching, and parsing.
+- **Provider:** OpenAI through the Responses API to start, called via LangChain so each agent's model stays swappable. Agents map to tiers and tiers map to models in `config/app.toml`; changing a model is a config edit, not a code change.
+- **Starting assignment (owner decision, November 30, 2026):**
+
+| Tier | Model | Agents |
+| --- | --- | --- |
+| Strong | `gpt-6.2-sol` | orchestrator thesis parsing, research synthesis, critic, **decision** |
+| Code | `gpt-5.3-codex` | quant (it writes and repairs its own tools) |
+| Cheap/fast | `gpt-6-luna` | market data, macro, portfolio, execution, document fetching |
+| Strongest | `gpt-6.2-astra` | defined but unused at first |
+
+- **Decision agent starts on the strong tier.** It moves to the strongest tier only if the evaluations (section 17) show a gain worth roughly four times the cost.
+- **Known gap:** the critic and decision agent share a model, against the guidance in section 11. The rubber-stamp tests must pass anyway. Revisit when a second provider is added.
 - **Choose models by measured accuracy and cost** on this system's own evaluation tasks (section 17), not reputation. Check which models are currently available at build time.
 - **Possible bias in the source brief:** its author was a Claude model and may lean toward Claude. Selection must come from measurement.
+
+### 14.1 Prompt caching (added)
+
+OpenAI caches repeated prompt prefixes, cutting input cost and latency. On the GPT-6.2 models, reading a cached prefix costs 0.05× the normal input rate. Writing it costs 1.25× for a 30-minute lifetime or 2.5× for 12 hours. Prefixes under 1,024 tokens are not cached. Caching reuses computation over identical input, never an answer, so it cannot serve stale market data. It is unrelated to the data cache in section 8.4.
+
+**Prompt layout for every LLM agent**, from most to least stable:
+
+1. **Stable prefix:** the shared contract and agent template (`prompts.md`), tool definitions, and output schema, as a developer message at the start of the input. Do not put them in top-level `instructions`: on GPT-6.2 models those are appended after the input and never cached.
+2. **Run context:** thesis, claims, evidence, and quant results, serialized deterministically (fixed field order, sorted keys, no timestamps or random IDs mixed in).
+3. **Volatile tail:** the current task, current date, live quotes, and account figures.
+
+Anything that changes before a cache breakpoint invalidates the rest of the prefix: model, tools, output schema, reasoning effort, verbosity. Keep each agent's tool list fixed and restrict it with `allowed_tools` or `tool_choice` instead of removing tools.
+
+**Where it is used:**
+
+| Where | Why it pays | Setting |
+| --- | --- | --- |
+| Agent tool loops: research fetching, quant search → write → test → repair | Every turn resends the growing conversation; earlier turns are cache hits | Implicit mode, 30-minute lifetime |
+| Edits at the human gate (section 4, step 6) | The rerun repeats context from minutes earlier | 30-minute lifetime |
+| Critic then decision on one run | Both read the same evidence bundle on `gpt-6.2-sol` | Try placing the bundle before agent-specific instructions, with an explicit breakpoint after it. Keep only if measured hits justify it. |
+| Evaluation suites (section 17) | Dozens of cases share one prefix within hours | Explicit breakpoint on the stable prefix, 12-hour lifetime, combined with background-request discounts |
+
+**Where it is not used:**
+
+- **Single-shot cheap-tier calls:** prefixes are usually under 1,024 tokens, and `gpt-6-luna` input is already cheap.
+- **12-hour lifetime in daily use:** at a few theses a day, the 2.5× write is rarely recovered. Use the 30-minute default.
+- **Padding:** do not pad prompts to reach the minimum unless measurement shows a net saving.
+
+**Model-specific settings:**
+
+- **GPT-6.2 and `gpt-6-luna`:** use `prompt_cache_options` (mode and lifetime). Routing is automatic.
+- **`gpt-5.3-codex`:** an older model, so only implicit caching is available. Set a stable `prompt_cache_key` per tool-building session (for example, the tool id), and `prompt_cache_retention="24h"` if data-retention settings allow.
+
+**Privacy:** OpenAI stores cached prefixes as encrypted model state, for up to 24 hours by default on accounts without Zero Data Retention. Stable prefixes contain no personal data. Account values, positions, and sizes go in the volatile tail, after the last explicit breakpoint, so they are never written to the cache.
+
+**Measurement:** each LLM call records these in the audit log:
+
+- model;
+- input tokens, `cached_tokens`, and `cache_write_tokens` (by lifetime);
+- output tokens;
+- computed cost.
+
+The TUI reports cost and cache-hit rate per agent. Caching settings live per tier in `config/app.toml`, so they can be tuned without code changes.
 
 ## 15. Rollout: recommend-only first
 
@@ -714,7 +764,8 @@ From the brief's settled decisions:
 - **No paper-trading period;** recommend-only first week; sandbox for plumbing only.
 - **Human approval on every order** once execution is enabled; no autonomous trading.
 - **The quant agent builds all quant tooling itself;** there are no human-written baseline quant tools (confirmed by Firas).
-- **Models per agent:** TBD.
+- **Models per agent:** OpenAI to start; `gpt-6.2-sol` for the decision agent and other strong-tier agents, `gpt-5.3-codex` for quant, and `gpt-6-luna` for cheap-tier agents (section 14).
+- **Prompt caching:** stable-prefix prompt layout and per-tier cache settings, with hit rates measured (section 14.1).
 
 From the owner question rounds (November 30, 2026):
 
@@ -733,7 +784,7 @@ The brief's open questions are answered in this plan: claim schema (section 5), 
 
 Still to settle during implementation:
 
-- Model and provider per agent (section 14).
+- Whether the decision agent moves to the strongest tier, and a second provider so the critic and decision agent can use different model families (section 14).
 - Free second price source and web-search option (8.5).
 - Thresholds: staleness age, spread and open-interest filters, scoring weights, limit-walk step and interval, mutation score and coverage.
 - The initial contents of the reference-case set (7.1), curated before phase 2.

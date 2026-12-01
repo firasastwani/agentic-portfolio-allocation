@@ -3,6 +3,7 @@
 import sqlite3
 from typing import Any, ClassVar
 
+from dotenv import load_dotenv
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 from textual import work
@@ -10,7 +11,7 @@ from textual.app import App, ComposeResult
 from textual.binding import BindingType
 from textual.widgets import Footer, Header, Input, RichLog
 
-from thesis_system.config import Settings, load_risk_config
+from thesis_system.config import Settings, load_app_config, load_risk_config
 from thesis_system.domain.ticket import DISCLAIMER, Ticket
 from thesis_system.graph.build import build_graph
 from thesis_system.graph.state import RunContext
@@ -136,4 +137,7 @@ class ThesisApp(App[None]):
 
 
 def main() -> None:
-    ThesisApp(Settings.from_env()).run()
+    load_dotenv()
+    settings = Settings.from_env()
+    load_app_config(settings.app_config_path)
+    ThesisApp(settings).run()

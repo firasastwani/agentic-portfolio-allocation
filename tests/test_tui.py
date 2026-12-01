@@ -9,7 +9,8 @@ from thesis_system.tui import ThesisApp
 
 
 def test_thesis_run_through_approval(tmp_path: Path) -> None:
-    app = ThesisApp(Settings(tmp_path / "ws", REPO_ROOT / "config" / "risk.toml"))
+    config = REPO_ROOT / "config"
+    app = ThesisApp(Settings(tmp_path / "ws", config / "risk.toml", config / "app.toml"))
 
     async def scenario() -> str:
         async with app.run_test() as pilot:

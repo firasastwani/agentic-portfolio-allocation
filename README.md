@@ -9,8 +9,13 @@ The system checks execution quality, not whether the thesis is right.
 
 ```sh
 uv sync
+cp .env.example .env   # fill in Webull and LLM provider keys
+uv run webull-check    # read-only: authenticates and counts accounts
 uv run thesis          # Textual TUI
 ```
+
+Models are chosen per agent in `config/app.toml` as LangChain `"provider:model"` strings.
+Hard risk limits and the execution switch live in `config/risk.toml`.
 
 ## Development
 
@@ -24,7 +29,10 @@ uv run mypy src tests
 
 ```text
 config/risk.toml          versioned hard risk limits and execution switch
+config/app.toml           Webull region, per-agent model tiers
 src/thesis_system/
+  brokers/webull.py       official Webull SDK clients and credentials
+  models.py               provider-agnostic chat models per agent
   domain/                 thesis/claim schema, ticket, objections, decision
   agents/                 one LangGraph node per agent
   graph/                  run state and graph wiring
