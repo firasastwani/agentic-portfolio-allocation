@@ -3,6 +3,7 @@
 import argparse
 import os
 import sqlite3
+from datetime import date
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -31,12 +32,13 @@ from thesis_system.market_data import (
     WebullMarketData,
 )
 from thesis_system.market_data.validation import MarketDataValidator
+from thesis_system.monitor import due_reviews
 from thesis_system.quant.workflow import model_author
 from thesis_system.replay import ReplayCase, replay_context
 from thesis_system.storage import Store
 from thesis_system.workspace import init_workspace, read_memory
 
-HELP = "Type a thesis to start a run. Commands: memory show, approve, reject. Ctrl+Q quits."
+HELP = "Type a thesis to start. Commands: memory show, review due, approve, reject. Ctrl+Q quits."
 
 
 def render_ticket(ticket: Ticket) -> str:
@@ -54,10 +56,13 @@ def render_ticket(ticket: Ticket) -> str:
         f"What would change my mind: {d.what_would_change_mind}",
         ticket.disclaimer,
     ]
-    if proposal := d.share_comparison:
+    if proposal := (d.option_comparison or d.share_comparison):
+        unit = "contracts" if d.option_comparison else "shares"
         lines.extend(
             [
-                f"Quantity: {proposal.quantity} shares at limit {proposal.limit_price}",
+                f"Quantity: {ticket.quantity:g} {unit} at limit {proposal.limit_price}"
+                if ticket.quantity is not None
+                else "Quantity unavailable",
                 f"Shares: {proposal.shares}",
                 f"No trade: {proposal.no_trade}",
                 f"Options: {proposal.options}",
@@ -65,6 +70,11 @@ def render_ticket(ticket: Ticket) -> str:
                 f"Evidence: {', '.join(d.evidence_ids)}",
             ]
         )
+        if option := d.option_comparison:
+            lines.append(
+                f"{option.contract_symbol}, strike {option.strike}, expiry {option.expiry}, "
+                f"multiplier {option.multiplier}, break-even {option.break_even}"
+            )
     return "\n".join(lines)
 
 
@@ -161,6 +171,10 @@ class ThesisApp(App[None]):
             self._say("A run is in progress.")
         elif text == "memory show":
             self._say(read_memory(self.settings.workspace))
+        elif text == "review due":
+            today = self.replay.observed_at.date() if self.replay else date.today()
+            messages = due_reviews(self.context.store, self.settings.workspace / "journal", today)
+            self._say("\n".join(messages) or "No new review reminders.")
         elif self._pending_thread is not None:
             if self._claim_review:
                 if text == "confirm" and self._can_confirm:
@@ -242,8 +256,23 @@ class ThesisApp(App[None]):
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--replay", type=Path, help="Run a synthetic fixture without credentials")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--replay", type=Path, help="Run a synthetic fixture without credentials")
+    modes.add_argument(
+        "--review-due",
+        type=Path,
+        metavar="WORKSPACE",
+        help="Record due recommendation reviews locally and exit",
+    )
     args = parser.parse_args()
+    if args.review_due:
+        workspace = Path(args.review_due)
+        db = workspace / "state.db"
+        if not db.is_file():
+            parser.error("Review workspace must already contain state.db")
+        for notice in due_reviews(Store(db), workspace / "journal", date.today()):
+            print(notice)
+        return
     if args.replay:
         replay = ReplayCase.model_validate_json(args.replay.read_bytes())
         config = Path("config")

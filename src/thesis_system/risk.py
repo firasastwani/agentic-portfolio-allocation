@@ -3,8 +3,18 @@
 from math import isfinite
 
 from thesis_system.config import ExecutionConfig, RiskLimits
-from thesis_system.domain.ticket import Structure
+from thesis_system.domain.ticket import Objection, Structure
 from thesis_system.errors import ExecutionDisabledError, RiskLimitError
+
+
+def reviewed_quantity(proposed: int, objections: list[Objection], limits: RiskLimits) -> int:
+    quantity = proposed
+    for objection in objections:
+        if objection.severity == "fatal" and objection.disposition != "rebutted":
+            return 0
+        if objection.severity == "material" and objection.disposition == "unresolved":
+            quantity = quantity * (100 - limits.material_haircut_pct) // 100
+    return quantity
 
 
 def max_loss(

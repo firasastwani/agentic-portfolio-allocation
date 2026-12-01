@@ -33,6 +33,13 @@ def test_pending_specialization_queues_follow_up_only_after_use(store: Store) ->
     persisted = store.get_record("generalization_task", task.id, GeneralizationTask)
     assert persisted.specialized_tool_id == "specialized_analysis"
     assert persisted.status == "queued"
+    assert (
+        enqueue_after_use(store, _specialized_tool("pending_generalization"), "case again") == task
+    )
+    with store._connect() as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM audit_event WHERE kind='generalization_queued'"
+        ).fetchone() == (1,)
 
 
 def test_general_based_specialization_does_not_queue_work(store: Store) -> None:

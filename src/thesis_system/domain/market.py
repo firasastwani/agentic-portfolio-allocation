@@ -51,6 +51,7 @@ class OptionQuote(BaseModel):
 
     model_config = ConfigDict(allow_inf_nan=False)
     contract_symbol: str = Field(min_length=1)
+    multiplier: int | None = Field(default=None, gt=0)
     underlying_symbol: str = Field(min_length=1)
     expiry: date
     strike: float = Field(gt=0)

@@ -27,6 +27,7 @@ class _Frozen(BaseModel):
 
 
 class RiskLimits(_Frozen):
+    material_haircut_pct: int = Field(default=50, ge=1, le=100)
     max_loss_pct_equity: float = Field(gt=0, le=1)
     share_loss_fraction: float = Field(gt=0, le=1)
     share_stress_loss_fraction: float = Field(gt=0, le=1)

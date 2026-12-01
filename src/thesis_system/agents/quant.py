@@ -21,7 +21,8 @@ def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     # Every supported thesis ultimately needs a tool that compares no-trade, shares, and eligible
     # option structures. The empty bootstrap library therefore blocks safely rather than allowing
     # a language model to calculate those quantities in prose.
-    candidates = search("instrument comparison")
+    library = runtime.context.quant_library
+    candidates = search("instrument comparison", library_root=library)
     build_blocker = None
     if (
         snapshot_id
@@ -31,12 +32,15 @@ def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     ):
         try:
             bootstrap(
-                runtime.context.quant_author, runtime.context.quant_sandbox, runtime.context.store
+                runtime.context.quant_author,
+                runtime.context.quant_sandbox,
+                runtime.context.store,
+                root=library.parent,
             )
         except (OSError, ValueError) as error:
             build_blocker = f"Quant construction blocked ({type(error).__name__})."
         else:
-            candidates = search("instrument comparison")
+            candidates = search("instrument comparison", library_root=library)
     selected = [
         entry
         for entry in candidates
@@ -44,6 +48,12 @@ def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         and entry.quantity == "instrument_comparison"
         and entry.status != "demoted"
     ]
+    gate_evidence = {
+        e.id: digest
+        for e in selected
+        if (digest := runtime.context.store.promotion_evidence(e.id, e.version, e.content_hash))
+    }
+    selected = [e for e in selected if e.id in gate_evidence]
     if selected and snapshot_id and runtime.context.quant_sandbox is not None:
         thesis = runtime.context.store.get_record("thesis", thesis_id, Thesis)
         snapshot = runtime.context.store.get_record("market_snapshot", snapshot_id, MarketSnapshot)
@@ -73,6 +83,7 @@ def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
                 "market_snapshot": snapshot.model_dump(mode="json"),
             },
             runtime.context.quant_sandbox,
+            library_root=library,
         )
         result = QuantResult(
             id=new_id("quant"),
@@ -82,6 +93,8 @@ def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
             searched_tool_ids=[entry.id for entry in candidates],
             tool_ids=[tool.id],
             tool_hashes={tool.id: tool.content_hash},
+            gate_evidence_hashes={tool.id: gate_evidence[tool.id]},
+            tool_versions={tool.id: tool.version},
             outputs=outputs,
             explanation="Canonical tool executed in the configured sandbox.",
         )

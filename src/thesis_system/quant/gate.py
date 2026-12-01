@@ -182,7 +182,18 @@ def run_gate(
         except (OSError, ValueError, SandboxError) as error:
             return _failed(tool_path, f"Independent reference run failed: {error}", static=True)
     passed = {**suite_checks, "determinism": deterministic, "static_checks": True}
-    evidence = json.dumps(first, sort_keys=True, separators=(",", ":"))
+    evidence = json.dumps(
+        {
+            "candidate": candidate_hash,
+            "suite": hashlib.sha256(suite_path.read_bytes()).hexdigest(),
+            "independent_cases": references.model_dump(),
+            "image": image,
+            "report": first,
+            "checks": passed,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
     log = first_evidence.summary
     if not deterministic:
         log = f"{log}\nGate suite returned different results on repeat execution."

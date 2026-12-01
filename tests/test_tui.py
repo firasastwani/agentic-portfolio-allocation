@@ -80,6 +80,9 @@ def test_replay_claim_revision_market_gate_and_journal(tmp_path: Path) -> None:
         ("wrong_quote", "wait"),
         ("overlap", "wait"),
         ("contrary", "wait"),
+        ("mixed", "proceed_modified"),
+        ("multiple", "proceed_modified"),
+        ("too_small", "wait"),
     ],
 )
 def test_share_draft_and_planted_flaws(tmp_path: Path, scenario: str, outcome: str) -> None:
@@ -97,11 +100,20 @@ def test_share_draft_and_planted_flaws(tmp_path: Path, scenario: str, outcome: s
         replay.portfolio.has_overlap = True
     elif scenario == "contrary":
         replay.evidence[0].item.direction = "contradicts"
+    elif scenario in {"mixed", "multiple", "too_small"}:
+        for index in range(2 if scenario == "multiple" else 1):
+            item = replay.evidence[0].model_copy(deep=True)
+            item.item.direction = "contradicts"
+            item.item.statement = f"Synthetic counterevidence {index}."
+            replay.evidence.append(item)
+        if scenario == "too_small":
+            replay.recorded_comparison.quantity = 1
+    replay.parsed.claims[0].invalidate_if[0].observe_by = replay.observed_at.date()
     app = ThesisApp(Settings(tmp_path, config / "risk.toml", config / "app.toml"), replay=replay)
 
     async def review() -> str:
         async with app.run_test() as pilot:
-            for text in (replay.raw_thesis, "confirm", "approve"):
+            for text in (replay.raw_thesis, "confirm", "approve", "review due", "review due"):
                 app.query_one(Input).value = text
                 await pilot.press("enter")
                 await app.workers.wait_for_complete()
@@ -109,8 +121,20 @@ def test_share_draft_and_planted_flaws(tmp_path: Path, scenario: str, outcome: s
             return "\n".join(line.text for line in app.query_one(RichLog).lines)
 
     transcript = asyncio.run(review())
-    assert f"Outcome: {outcome}" in transcript
+    assert f"Outcome: {outcome}" in transcript.splitlines()
     assert "placed: not_placed" in transcript
+    assert "No new review reminders." in transcript
+    assert len(list((tmp_path / "journal/reviews").glob("*.md"))) == 1
+    with app.context.store._connect() as connection:
+        assert connection.execute(
+            "SELECT count(*) FROM audit_event WHERE kind='review_due'"
+        ).fetchone() == (1,)
     if outcome == "proceed":
         assert "Max loss: 151" in transcript
         assert "5 shares at limit 100" in transcript
+    if scenario == "mixed":
+        assert "2 shares at limit 100" in transcript
+        assert "Max loss: 61" in transcript
+    if scenario == "multiple":
+        assert "1 shares at limit 100" in transcript
+        assert "Max loss: 31" in transcript

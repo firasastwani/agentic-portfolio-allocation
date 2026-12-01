@@ -2,17 +2,25 @@
 
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
 
 from tests.conftest import REPO_ROOT
-from thesis_system.config import load_app_config
+from thesis_system.config import RiskConfig, load_app_config
+from thesis_system.domain.quant import QuantResult
+from thesis_system.graph.build import build_graph
+from thesis_system.graph.state import RunContext
 from thesis_system.quant.authoring import AuthoredArtifacts
 from thesis_system.quant.construction import ConstructionContext, ConstructionRequest
 from thesis_system.quant.registry import entries
 from thesis_system.quant.runtime import run_saved_tool
 from thesis_system.quant.workflow import build_tool
+from thesis_system.replay import ReplayCase, replay_context
 from thesis_system.storage import Store
 
 SOURCE = '''"""[tool]
@@ -69,8 +77,65 @@ def test_real_docker_gate_rejects_fault_then_promotes_and_reuses(tmp_path: Path)
         build_tool(req, author, sandbox, store, root=root)
     assert entries(root / "library") == []
     saved = build_tool(req, author, sandbox, store, root=root)
+    assert store.promotion_evidence(saved.id, saved.version, saved.content_hash)
+    assert store.promotion_evidence(saved.id, saved.version + 1, saved.content_hash) is None
+    assert store.promotion_evidence(saved.id, saved.version, "different-content") is None
     assert build_tool(req, author, sandbox, store, root=root) == saved
     assert len(attempts) == 2
     assert run_saved_tool(saved, {"label": "unseen"}, sandbox, library_root=root / "library") == {
         "label": "unseen"
     }
+
+
+@pytest.mark.skipif(os.getenv("THESIS_TEST_DOCKER") != "1", reason="requires cached Docker image")
+def test_option_graph_uses_promoted_fixture_only(tmp_path: Path, risk: RiskConfig) -> None:
+    cfg = load_app_config(REPO_ROOT / "config/app.toml")
+    fixtures = REPO_ROOT / "tests/fixtures/replay"
+    market = ReplayCase.model_validate_json((fixtures / "option_market.json").read_bytes())
+    expected = json.loads((fixtures / "option_recorded_output.json").read_text())
+    root = tmp_path / "tools"
+    refs = root / "reference_cases"
+    refs.mkdir(parents=True)
+    (refs / "instrument_comparison.json").write_text(
+        json.dumps({"cases": [{"payload": {"fixture": "option"}, "expected": expected}]})
+    )
+    req = ConstructionRequest(
+        query="instrument comparison", tool_id="instrument_comparison", tier="general"
+    )
+
+    def recorded_author(context: ConstructionContext, references: str) -> AuthoredArtifacts:
+        source = SOURCE.replace("fixture_echo", "instrument_comparison")
+        source = source.replace('{"label": payload["label"]}', repr(expected))
+        return AuthoredArtifacts(
+            candidate_source=source, gate_suite_source=SUITE, reference_cases_json=references
+        )
+
+    store = Store(tmp_path / "state.db")
+    saved = build_tool(req, recorded_author, cfg.quant.sandbox, store, root=root)
+    for scenario in ("supported", "zero_oi", "no_multiplier", "no_receipt"):
+        case = market.model_copy(deep=True)
+        if scenario == "zero_oi":
+            case.snapshot.option_chain[0].open_interest = 0
+        if scenario == "no_multiplier":
+            case.snapshot.option_chain[0].multiplier = None
+        active_store = Store(tmp_path / "separate.db") if scenario == "no_receipt" else store
+        ctx = replay_context(
+            RunContext(store=active_store, risk=risk), case, tmp_path, cfg.market_data.validation
+        )
+        ctx = replace(ctx, quant_library=root / "library", quant_sandbox=cfg.quant.sandbox)
+        graph = build_graph(InMemorySaver(), review_claims=True)
+        run: RunnableConfig = {"configurable": {"thread_id": scenario}}
+        graph.invoke({"raw_thesis": case.raw_thesis}, run, context=ctx)
+        result = graph.invoke(Command(resume="confirm"), run, context=ctx)
+        ticket = active_store.get_ticket(result["ticket_id"])
+        assert ticket is not None
+        if scenario == "supported":
+            assert (ticket.structure, ticket.quantity, ticket.max_loss) == ("long_call", 1, 211)
+            assert ticket.decision.option_comparison and ticket.decision.outcome == "proceed"
+            quant = active_store.get_record("quant_result", ticket.quant_result_ids[0], QuantResult)
+            assert quant.gate_evidence_hashes[saved.id] == store.promotion_evidence(
+                saved.id, saved.version, saved.content_hash
+            )
+        else:
+            assert ticket.structure is None and ticket.decision.outcome == "wait"
+        assert graph.invoke(Command(resume="approve"), run, context=ctx)["placed"] == "not_placed"

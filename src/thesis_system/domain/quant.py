@@ -1,12 +1,13 @@
 """Typed, provenance-bearing output from the host-controlled quant coordinator."""
 
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 
-class ShareComparison(BaseModel):
-    """Bounded result for a long-share proposal at the observed ask."""
+class InstrumentComparison(BaseModel):
+    """Bounded comparison against shares, eligible options, and no trade."""
 
     ticker: str
     quantity: int = Field(gt=0, strict=True)
@@ -19,6 +20,19 @@ class ShareComparison(BaseModel):
     change_mind: str = Field(min_length=1)
 
 
+class ShareComparison(InstrumentComparison):
+    """Long shares at the observed ask."""
+
+
+class LongOptionComparison(InstrumentComparison):
+    contract_symbol: str
+    right: Literal["call", "put"]
+    strike: float = Field(gt=0, allow_inf_nan=False)
+    expiry: date
+    multiplier: int = Field(gt=0, strict=True)
+    break_even: float = Field(gt=0, allow_inf_nan=False)
+
+
 class QuantResult(BaseModel):
     id: str
     thesis_id: str
@@ -28,5 +42,7 @@ class QuantResult(BaseModel):
     searched_tool_ids: list[str] = Field(default_factory=list)
     tool_ids: list[str] = Field(default_factory=list)
     tool_hashes: dict[str, str] = Field(default_factory=dict)
+    gate_evidence_hashes: dict[str, str] = Field(default_factory=dict)
+    tool_versions: dict[str, int] = Field(default_factory=dict)
     outputs: dict[str, object] = Field(default_factory=dict)
     explanation: str = Field(max_length=2_000)

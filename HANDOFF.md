@@ -1,5 +1,42 @@
 # Development handoff
 
+## Objection sizing, gated option draft and local reminders
+
+Risk config v2 selects a 50% reduction for each unresolved material objection, rounded down
+to whole units after each reduction. This percentage is a configurable initial assumption.
+Fatal objections and zero remaining units produce wait. Ticket assembly rechecks the quantity
+and loss independently. The share replay verifies five units fall to two, then one; a one-unit
+proposal falls to zero. The full rationale and original comparison remain available for review.
+
+Quant now selects only tools with a matching promotion audit for the exact ID, version, and
+source hash in this store. Gate evidence includes the independent cases, suite hash, candidate
+hash, image and check report. Quant results and Markdown journals carry tool and gate provenance.
+The Docker option integration uses synthetic market/evidence inputs, a simulated author, and a
+recorded comparison in a disposable registry. The actual gate, registry, execution, validator,
+decision, ticket review and SQLite approval run end to end. The one-contract long call has a
+2.10 limit, 100 multiplier and a 211 maximum debit including fees. A missing multiplier, zero
+open interest, or missing promotion audit returns wait. This fixture provides no financial model
+validation. The broker adapter requires a reported multiplier; successful normalization from a
+credentialed Webull response has not been verified.
+
+The `review due` TUI command and `thesis --review-due WORKSPACE` check dated invalidation
+conditions for reviewed recommendations. The standalone command loads local SQLite records
+without creating broker or model clients. A due condition creates one audit row and one
+Markdown entry under `journal/reviews/`; a retry repairs a missing file and suppresses a
+duplicate notification. Approval is never evidence of a position. There is no external delivery,
+scheduled job, or price-based placed-position monitor in this checkpoint.
+
+Generalization queues once per specialized tool/version/hash. Queue and audit insert atomically.
+The durable worker, dependency loading and gated refactor still need implementation. Independent
+financial references, production-quality financial tools, broader research and option-model
+validation, and position monitoring remain open. The account remains disconnected for verification.
+
+```sh
+THESIS_TEST_DOCKER=1 uv run --offline pytest -q # 88 passed, including real Docker fixtures
+uv run --offline ruff check .                  # all checks passed
+uv run --offline mypy src tests                # no issues in 81 source files
+```
+
 ## Docker lifecycle and positive replay verification
 
 The latest milestone supersedes the Docker and positive-path gaps in the checkpoint below.

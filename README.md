@@ -23,6 +23,11 @@ fails closed with a clarification request.
 
 ## Development
 
+To check a previously reviewed recommendation for dated invalidation conditions, enter
+`review due` in the TUI, or run `uv run --offline thesis --review-due .replay-workspace`
+against an existing replay workspace. Each new reminder is recorded locally in the audit
+log and under `journal/reviews/`. The standalone command does not open a broker connection.
+
 Run a synthetic case with the normal interactive shell and a separate local journal:
 
 ```sh

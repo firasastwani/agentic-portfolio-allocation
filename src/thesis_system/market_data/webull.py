@@ -191,6 +191,7 @@ class WebullMarketData:
                 quotes.append(
                     OptionQuote(
                         contract_symbol=symbol,
+                        multiplier=record.get("contract_multiplier"),
                         underlying_symbol=ticker,
                         expiry=expiry,
                         strike=strike,

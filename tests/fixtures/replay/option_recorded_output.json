@@ -1,0 +1,19 @@
+{
+  "option_comparison": {
+    "ticker": "DEMO",
+    "quantity": 1,
+    "limit_price": 2.1,
+    "fees": 1,
+    "shares": "Shares use more capital for the stated horizon.",
+    "no_trade": "Waiting avoids exposure but misses the recorded upside scenario.",
+    "options": "Synthetic scenario favors a capped debit over shares and waiting.",
+    "exit_plan": "Review after the next synthetic earnings release.",
+    "change_mind": "A margin decline or withdrawal of guidance would invalidate the thesis.",
+    "contract_symbol": "DEMO270115C00100000",
+    "right": "call",
+    "strike": 100,
+    "expiry": "2027-01-15",
+    "multiplier": 100,
+    "break_even": 102.11
+  }
+}

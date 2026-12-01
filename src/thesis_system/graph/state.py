@@ -10,6 +10,7 @@ from thesis_system.domain.evidence import EvidenceCollectionAgent, ResearchEvide
 from thesis_system.domain.portfolio import PortfolioContext
 from thesis_system.domain.thesis import Thesis
 from thesis_system.market_data.pipeline import MarketDataPipeline
+from thesis_system.quant.registry import LIBRARY_ROOT
 from thesis_system.quant.workflow import Author
 from thesis_system.storage import Store
 
@@ -40,6 +41,7 @@ class RunContext:
     market_data: MarketDataPipeline | None = None
     thesis_parser: ThesisParser | None = None
     quant_sandbox: QuantSandboxConfig | None = None
+    quant_library: Path = LIBRARY_ROOT
     quant_author: Author | None = None
     journal_dir: Path | None = None
     portfolio_source: Callable[[str], PortfolioContext] | None = None

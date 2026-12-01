@@ -35,6 +35,11 @@ def write_journal(directory: Path, ticket: Ticket, store: Store, evidence_ids: l
     for qid in ticket.quant_result_ids:
         result = store.get_record("quant_result", qid, QuantResult)
         lines.append(f"- {qid}: {result.status}. {result.blocking_reason or result.explanation}")
+        for tool_id, digest in result.gate_evidence_hashes.items():
+            lines.append(
+                f"  - {tool_id} v{result.tool_versions[tool_id]}, "
+                f"source {result.tool_hashes[tool_id]}, gate {digest}"
+            )
         lines.extend(f"  - {key}: {value}" for key, value in result.outputs.items())
     lines.append("## Critic objections and decision ledger")
     for objection in ticket.decision.objections:
@@ -55,6 +60,8 @@ def write_journal(directory: Path, ticket: Ticket, store: Store, evidence_ids: l
             for c in claim.invalidate_if
         )
     lines.extend(["## Review log", store.latest_approval(ticket.id) or "Awaiting review."])
+    if ticket.structure:
+        lines.append(f"Draft quantity: {ticket.quantity}; policy loss: {ticket.max_loss}.")
     directory.mkdir(exist_ok=True, parents=True)
     with NamedTemporaryFile("w", dir=directory, delete=False, encoding="utf-8") as stream:
         stream.write("\n\n".join(lines) + "\n")

@@ -1,11 +1,11 @@
 """Durable follow-up work for specialized tools that lack a reusable foundation."""
 
+import hashlib
 from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel
 
-from thesis_system.ids import new_id
 from thesis_system.quant.registry import ToolEntry
 from thesis_system.storage import Store
 
@@ -34,16 +34,19 @@ def enqueue_after_use(
         raise ValueError("Only specialized tools can create generalization work")
     if specialized_tool.foundation_status != "pending_generalization":
         return None
+    identity = f"{specialized_tool.id}:{specialized_tool.version}:{specialized_tool.content_hash}"
     task = GeneralizationTask(
-        id=new_id("generalization"),
+        id="generalization_" + hashlib.sha256(identity.encode()).hexdigest(),
         specialized_tool_id=specialized_tool.id,
         specialized_version=specialized_tool.version,
         specialized_content_hash=specialized_tool.content_hash,
         query=query,
         created_at=datetime.now(UTC),
     )
-    store.put_record("generalization_task", task.id, task)
-    store.audit(
+    store.put_record_once_with_audit(
+        "generalization_task",
+        task.id,
+        task,
         "generalization_queued",
         {
             "task_id": task.id,
@@ -51,4 +54,4 @@ def enqueue_after_use(
             "specialized_content_hash": task.specialized_content_hash,
         },
     )
-    return task
+    return store.get_record("generalization_task", task.id, GeneralizationTask)

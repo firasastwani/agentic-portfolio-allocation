@@ -51,6 +51,9 @@ CREATE TABLE IF NOT EXISTS audit_event (
 CREATE TRIGGER IF NOT EXISTS audit_event_no_update BEFORE UPDATE ON audit_event
 BEGIN SELECT RAISE(ABORT, 'audit_event is append-only'); END;
 
+CREATE UNIQUE INDEX IF NOT EXISTS due_review_once
+ON audit_event(json_extract(payload, '$.notice_id')) WHERE kind = 'review_due';
+
 CREATE TRIGGER IF NOT EXISTS audit_event_no_delete BEFORE DELETE ON audit_event
 BEGIN SELECT RAISE(ABORT, 'audit_event is append-only'); END;
 """
@@ -83,6 +86,41 @@ class Store:
                 (_now(), kind, json.dumps(payload, default=str)),
             )
 
+    def reviewed_tickets(self) -> list[Ticket]:
+        with self._connect() as conn:
+            rows = conn.execute("""
+                SELECT t.body FROM ticket t JOIN approval a ON a.ticket_id=t.id
+                WHERE a.id=(SELECT max(id) FROM approval WHERE ticket_id=t.id)
+                  AND a.content_hash=t.content_hash AND a.decision='approved'
+                ORDER BY t.id
+            """).fetchall()
+        return [Ticket.model_validate_json(row[0]) for row in rows]
+
+    def promotion_evidence(self, tool_id: str, version: int, content_hash: str) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT json_extract(payload,'$.gate_evidence_hash') FROM audit_event
+                WHERE kind='tool_promoted' AND json_extract(payload,'$.tool_id')=?
+                  AND json_extract(payload,'$.version')=?
+                  AND json_extract(payload,'$.content_hash')=?
+                ORDER BY id DESC LIMIT 1
+            """,
+                (tool_id, version, content_hash),
+            ).fetchone()
+        return str(row[0]) if row and row[0] else None
+
+    def record_due_review(self, notice_id: str, ticket_id: str, due: str, rule: str) -> bool:
+        payload = json.dumps(dict(notice_id=notice_id, ticket_id=ticket_id, due=due, rule=rule))
+        with self._connect() as conn:
+            return (
+                conn.execute(
+                    "INSERT OR IGNORE INTO audit_event(at,kind,payload) VALUES(?,'review_due',?)",
+                    (_now(), payload),
+                ).rowcount
+                == 1
+            )
+
     def put_record(self, kind: str, record_id: str, record: BaseModel) -> None:
         """Persist an intermediate record (thesis, objection, decision, ...) by id."""
         with self._connect() as conn:
@@ -90,6 +128,21 @@ class Store:
                 "INSERT INTO record (kind, id, body, created_at) VALUES (?, ?, ?, ?)",
                 (kind, record_id, record.model_dump_json(), _now()),
             )
+
+    def put_record_once_with_audit(
+        self, kind: str, record_id: str, record: BaseModel, event: str, payload: dict[str, Any]
+    ) -> None:
+        with self._connect() as conn:
+            inserted = conn.execute(
+                "INSERT INTO record(kind,id,body,created_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(kind,id) DO NOTHING",
+                (kind, record_id, record.model_dump_json(), _now()),
+            ).rowcount
+            if inserted:
+                conn.execute(
+                    "INSERT INTO audit_event(at,kind,payload) VALUES(?,?,?)",
+                    (_now(), event, json.dumps(payload)),
+                )
 
     def get_record(self, kind: str, record_id: str, model: type[M]) -> M:
         with self._connect() as conn:
