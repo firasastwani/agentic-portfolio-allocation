@@ -1,10 +1,16 @@
 import operator
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Annotated, Literal, TypedDict
 
 from thesis_system.agents.thesis_parser import ThesisParser
 from thesis_system.config import QuantSandboxConfig, RiskConfig
+from thesis_system.domain.evidence import EvidenceCollectionAgent, ResearchEvidence
+from thesis_system.domain.portfolio import PortfolioContext
+from thesis_system.domain.thesis import Thesis
 from thesis_system.market_data.pipeline import MarketDataPipeline
+from thesis_system.quant.workflow import Author
 from thesis_system.storage import Store
 
 
@@ -13,6 +19,7 @@ class RunState(TypedDict, total=False):
 
     raw_thesis: str
     thesis_id: str
+    claims_confirmed: bool
     market_snapshot_id: str
     research_result_id: str
     macro_result_id: str
@@ -33,3 +40,9 @@ class RunContext:
     market_data: MarketDataPipeline | None = None
     thesis_parser: ThesisParser | None = None
     quant_sandbox: QuantSandboxConfig | None = None
+    quant_author: Author | None = None
+    journal_dir: Path | None = None
+    portfolio_source: Callable[[str], PortfolioContext] | None = None
+    evidence_source: (
+        Callable[[EvidenceCollectionAgent, Thesis], Sequence[ResearchEvidence]] | None
+    ) = None

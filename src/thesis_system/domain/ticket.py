@@ -35,6 +35,12 @@ class Decision(BaseModel):
     @model_validator(mode="after")
     def _complete_objection_ledger(self) -> "Decision":
         for objection in self.objections:
+            if (
+                self.outcome in {"proceed", "proceed_modified"}
+                and objection.severity == "fatal"
+                and objection.disposition != "rebutted"
+            ):
+                raise ValueError("An unrebutted fatal objection requires wait or reject")
             if objection.disposition is None:
                 raise ValueError(f"Objection {objection.id!r} has no disposition")
             if not objection.rationale:

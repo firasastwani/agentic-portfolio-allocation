@@ -18,7 +18,7 @@ def decide(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         objection.model_copy(
             update={
                 "disposition": "unresolved",
-                "rationale": "Decision analysis is not implemented; concern remains unresolved.",
+                "rationale": f"Await evidence addressing {objection.target} before recommendation.",
             }
         )
         for objection in objections
@@ -27,9 +27,9 @@ def decide(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         id=new_id("decision"),
         outcome="wait",
         objections=ledger,
-        what_would_change_mind="Real data, quant results, and critic review; agents are stubs.",
-        model="stub",
-        prompt_version="stub",
+        what_would_change_mind=" ".join(item.text for item in ledger) or "A risk-checked candidate and supported decision are required.",
+        model="host-fallback",
+        prompt_version="decision.fallback.v1",
     )
     store.put_record("decision", decision.id, decision)
     return {"decision_id": decision.id}

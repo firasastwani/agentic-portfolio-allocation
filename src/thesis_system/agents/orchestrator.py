@@ -13,6 +13,7 @@ from thesis_system.domain.thesis import Claim, Thesis
 from thesis_system.domain.ticket import Decision, Ticket
 from thesis_system.graph.state import RunContext, RunState
 from thesis_system.ids import new_id
+from thesis_system.journal import write_journal
 from thesis_system.risk import check_ticket_limits
 from thesis_system.storage import ApprovalDecision
 
@@ -67,6 +68,29 @@ def parse_thesis(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     return {"thesis_id": thesis.id}
 
 
+def confirm_claims(state: RunState, runtime: Runtime[RunContext]) -> RunState:
+    thesis = runtime.context.store.get_record("thesis", state["thesis_id"], Thesis)
+    ready = bool(thesis.claims and len(thesis.tickers) == 1 and not thesis.clarification_questions)
+    answer = interrupt(
+        {
+            "stage": "claims",
+            "thesis_id": thesis.id,
+            "tickers": thesis.tickers,
+            "direction": thesis.direction,
+            "horizon": thesis.horizon,
+            "claims": [claim.model_dump(mode="json") for claim in thesis.claims],
+            "clarifications": thesis.clarification_questions,
+            "ready": ready,
+        }
+    )
+    if answer == "confirm" and ready:
+        runtime.context.store.audit("claims_confirmed", {"thesis_id": thesis.id})
+        return {"claims_confirmed": True}
+    if isinstance(answer, dict) and isinstance(answer.get("edit"), str) and answer["edit"].strip():
+        return {"raw_thesis": answer["edit"].strip(), "claims_confirmed": False}
+    raise ValueError("Claim review requires a corrected thesis or confirmation of complete claims.")
+
+
 def assemble_ticket(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     """Apply hard risk limits to the decision and persist a draft ticket."""
     store, risk = runtime.context.store, runtime.context.risk
@@ -84,6 +108,8 @@ def assemble_ticket(state: RunState, runtime: Runtime[RunContext]) -> RunState:
             raise ValueError("A ticket with a structure must state max loss and equity.")
         check_ticket_limits(ticket.structure, ticket.max_loss, ticket.equity_at_ticket, risk.limits)
     store.save_ticket(ticket)
+    if runtime.context.journal_dir is not None:
+        write_journal(runtime.context.journal_dir, ticket, store, state.get("evidence_ids", []))
     store.audit(
         "ticket_created",
         {"ticket_id": ticket.id, "hash": ticket.content_hash(), "risk_version": risk.version},
@@ -103,5 +129,7 @@ def human_gate(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     answer = interrupt({"ticket_id": ticket.id, "question": "approve or reject?"})
     decision: ApprovalDecision = "approved" if answer == "approve" else "rejected"
     store.record_approval(ticket, decision)
+    if runtime.context.journal_dir is not None:
+        write_journal(runtime.context.journal_dir, ticket, store, state.get("evidence_ids", []))
     store.audit(f"ticket_{decision}", {"ticket_id": ticket.id, "hash": ticket.content_hash()})
     return {"approval": decision}

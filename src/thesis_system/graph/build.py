@@ -8,10 +8,15 @@ from langgraph.types import Checkpointer
 
 from thesis_system.agents.critic import critique
 from thesis_system.agents.decision import decide
-from thesis_system.agents.execution import execute
+from langgraph.runtime import Runtime
 from thesis_system.agents.macro import macro
 from thesis_system.agents.market_data import fetch_market_data
-from thesis_system.agents.orchestrator import assemble_ticket, human_gate, parse_thesis
+from thesis_system.agents.orchestrator import (
+    assemble_ticket,
+    confirm_claims,
+    human_gate,
+    parse_thesis,
+)
 from thesis_system.agents.portfolio import portfolio
 from thesis_system.agents.quant import quant
 from thesis_system.agents.research import research
@@ -26,11 +31,21 @@ READ_ONLY_NODES = {
 
 
 def _after_gate(state: RunState) -> str:
-    return "execution" if state.get("approval") == "approved" else END
+    return "record_review" if state.get("approval") == "approved" else END
+
+
+def _record_review(state: RunState, runtime: Runtime[RunContext]) -> RunState:
+    ticket_id = state["ticket_id"]
+    if runtime.context.store.latest_approval(ticket_id) != "approved":
+        raise PermissionError("Review requires a persisted ticket approval")
+    runtime.context.store.audit("recommendation_reviewed", {"ticket_id": ticket_id})
+    return {"placed": "not_placed"}
 
 
 def build_graph(
     checkpointer: Checkpointer = None,
+    *,
+    review_claims: bool = False,
 ) -> CompiledStateGraph[RunState, RunContext, RunState, RunState]:
     g = StateGraph(RunState, context_schema=RunContext)
 
@@ -42,17 +57,25 @@ def build_graph(
     g.add_node("decision", decide)
     g.add_node("assemble_ticket", assemble_ticket)
     g.add_node("human_gate", human_gate)
-    g.add_node("execution", execute)
+    g.add_node("record_review", _record_review)
 
     g.add_edge(START, "parse_thesis")
-    for name in READ_ONLY_NODES:
-        g.add_edge("parse_thesis", name)
+    if review_claims:
+        g.add_node("confirm_claims", confirm_claims)
+        g.add_edge("parse_thesis", "confirm_claims")
+        g.add_conditional_edges(
+            "confirm_claims",
+            lambda state: list(READ_ONLY_NODES) if state["claims_confirmed"] else "parse_thesis",
+        )
+    else:
+        for name in READ_ONLY_NODES:
+            g.add_edge("parse_thesis", name)
     g.add_edge(list(READ_ONLY_NODES), "quant")
     g.add_edge("quant", "critic")
     g.add_edge("critic", "decision")
     g.add_edge("decision", "assemble_ticket")
     g.add_edge("assemble_ticket", "human_gate")
     g.add_conditional_edges("human_gate", _after_gate)
-    g.add_edge("execution", END)
+    g.add_edge("record_review", END)
 
     return g.compile(checkpointer=checkpointer)

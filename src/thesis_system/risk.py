@@ -1,5 +1,7 @@
 """Hard risk limits. Human-written and fixed; only the orchestrator calls these (plan section 9)."""
 
+from math import isfinite
+
 from thesis_system.config import ExecutionConfig, RiskLimits
 from thesis_system.domain.ticket import Structure
 from thesis_system.errors import ExecutionDisabledError, RiskLimitError
@@ -28,7 +30,9 @@ def check_ticket_limits(
 ) -> None:
     if structure not in limits.allowed_structures:
         raise RiskLimitError(f"Structure {structure!r} is not allowed.")
-    if equity <= 0:
+    if not isfinite(loss) or loss < 0:
+        raise RiskLimitError("Maximum loss must be finite and nonnegative.")
+    if not isfinite(equity) or equity <= 0:
         raise RiskLimitError("Account equity must be positive.")
     cap = equity * limits.max_loss_pct_equity
     if loss > cap:

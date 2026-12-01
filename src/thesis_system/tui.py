@@ -1,5 +1,6 @@
 """Textual chat shell: submit a thesis, review the draft ticket, approve or reject."""
 
+import os
 import sqlite3
 from typing import Any, ClassVar
 
@@ -11,7 +12,9 @@ from textual.app import App, ComposeResult
 from textual.binding import BindingType
 from textual.widgets import Footer, Header, Input, RichLog
 
+from thesis_system.agents.public_sources import PublicSources
 from thesis_system.agents.thesis_parser import LangChainThesisParser
+from thesis_system.brokers.portfolio import WebullPortfolio
 from thesis_system.brokers.webull import WebullCredentials, api_client, data_client
 from thesis_system.config import Settings, load_app_config, load_risk_config
 from thesis_system.domain.ticket import DISCLAIMER, Ticket
@@ -26,6 +29,7 @@ from thesis_system.market_data import (
     WebullMarketData,
 )
 from thesis_system.market_data.validation import MarketDataValidator
+from thesis_system.quant.workflow import model_author
 from thesis_system.storage import Store
 from thesis_system.workspace import init_workspace, read_memory
 
@@ -61,11 +65,12 @@ class ThesisApp(App[None]):
         init_workspace(settings.workspace)
         app_config = load_app_config(settings.app_config_path)
         market_data = None
+        portfolio_source = None
         if configure_market_data:
+            client = api_client(WebullCredentials.from_env(), app_config.webull, settings.workspace)
+            portfolio_source = WebullPortfolio(client)
             primary_market_data = WebullMarketData(
-                data_client(
-                    api_client(WebullCredentials.from_env(), app_config.webull, settings.workspace)
-                ),
+                data_client(client),
                 HistoricalCache(settings.workspace),
                 SnapshotArchive(settings.workspace),
             )
@@ -79,13 +84,21 @@ class ThesisApp(App[None]):
             store=Store(settings.state_db),
             risk=load_risk_config(settings.risk_config_path),
             market_data=market_data,
+            portfolio_source=portfolio_source,
             thesis_parser=(
                 LangChainThesisParser(app_config.models) if configure_market_data else None
             ),
             quant_sandbox=app_config.quant.sandbox,
+            quant_author=model_author(app_config.models) if configure_market_data else None,
+            journal_dir=settings.workspace / "journal",
+            evidence_source=PublicSources(os.environ.get("SEC_USER_AGENT")) if configure_market_data else None,
         )
         self._checkpoint_conn = sqlite3.connect(settings.checkpoint_db, check_same_thread=False)
-        self.graph = build_graph(SqliteSaver(self._checkpoint_conn))
+        self.graph = build_graph(
+            SqliteSaver(self._checkpoint_conn), review_claims=configure_market_data
+        )
+        self._claim_review = False
+        self._can_confirm = False
         self._pending_thread: str | None = None
         self._busy = False
 
@@ -96,13 +109,7 @@ class ThesisApp(App[None]):
         yield Footer()
 
     def on_mount(self) -> None:
-        execution = self.context.risk.execution
-        mode = (
-            "execution enabled"
-            if execution.enabled and not execution.kill_switch
-            else ("recommend-only")
-        )
-        self._say(f"{DISCLAIMER}\nMode: {mode}. {HELP}")
+        self._say(f"{DISCLAIMER}\nMode: recommend-only. {HELP}")
 
     def on_unmount(self) -> None:
         self._checkpoint_conn.close()
@@ -121,7 +128,16 @@ class ThesisApp(App[None]):
         elif text == "memory show":
             self._say(read_memory(self.settings.workspace))
         elif self._pending_thread is not None:
-            if text in ("approve", "reject"):
+            if self._claim_review:
+                if text == "confirm" and self._can_confirm:
+                    self._start(Command(resume="confirm"), self._pending_thread)
+                elif text.startswith("edit ") and text[5:].strip():
+                    self._start(Command(resume={"edit": text[5:]}), self._pending_thread)
+                else:
+                    self._say(
+                        "Use edit followed by the complete revised thesis, or confirm when ready."
+                    )
+            elif text in ("approve", "reject"):
                 self._start(Command(resume=text), self._pending_thread)
             else:
                 self._say("A ticket is awaiting review: type approve or reject.")
@@ -144,7 +160,7 @@ class ThesisApp(App[None]):
                 durability="sync",
             )
         except Exception as e:
-            self.call_from_thread(self._finish, None, thread_id, f"Run failed: {e!r}")
+            self.call_from_thread(self._finish, None, thread_id, f"Run failed ({type(e).__name__}).")
             return
         self.call_from_thread(self._finish, result, thread_id, None)
 
@@ -156,6 +172,27 @@ class ThesisApp(App[None]):
             return
         if "__interrupt__" in result:
             self._pending_thread = thread_id
+            payload = result["__interrupt__"][0].value
+            self._claim_review = payload.get("stage") == "claims"
+            if self._claim_review:
+                self._can_confirm = payload["ready"]
+                self._say(
+                    f"Review {payload['tickers']} | {payload['direction']} | {payload['horizon']}"
+                )
+                for claim in payload["claims"]:
+                    self._say(claim["statement"])
+                    for key in ("confirm_if", "invalidate_if"):
+                        for condition in claim[key]:
+                            self._say(
+                                f"  {key}: {condition['description']} ({condition['source']})"
+                            )
+                for question in payload["clarifications"]:
+                    self._say(question)
+                self._say(
+                    "Type edit followed by a revised thesis."
+                    + (" Or type confirm." if self._can_confirm else "")
+                )
+                return
             ticket = self.context.store.get_ticket(result["ticket_id"])
             self._say(render_ticket(ticket) if ticket else "Ticket missing.")
             self._say("approve or reject?")

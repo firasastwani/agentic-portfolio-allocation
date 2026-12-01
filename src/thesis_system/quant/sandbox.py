@@ -73,7 +73,7 @@ def run_in_sandbox(
 
     mounts = [
         "--mount",
-        f"type=bind,src={tool.parent},dst=/tool,readonly",
+        f"type=bind,src={tool},dst=/tool/{tool.name},readonly",
     ]
     input_arguments: list[str] = []
     for index, input_file in enumerate(inputs):

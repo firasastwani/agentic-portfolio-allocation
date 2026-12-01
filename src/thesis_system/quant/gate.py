@@ -43,6 +43,7 @@ class GateResult(BaseModel):
     passed: dict[str, bool]
     log: str = Field(max_length=16_384)
     evidence_hash: str | None = None
+    candidate_hash: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -117,6 +118,9 @@ def run_gate(
     malformed evidence, sandbox errors, and differing repeat results all fail the gate.
     """
     tool_path = tool_path.resolve()
+    candidate_hash = (
+        hashlib.sha256(tool_path.read_bytes()).hexdigest() if tool_path.is_file() else None
+    )
     if static_error := _static_check(tool_path):
         return _failed(tool_path, static_error)
     if not suite_path.is_file() or suite_path.suffix != ".py":
@@ -157,4 +161,5 @@ def run_gate(
         passed=passed,
         log=log[:16_384],
         evidence_hash=hashlib.sha256(evidence.encode()).hexdigest(),
+        candidate_hash=candidate_hash,
     )

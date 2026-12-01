@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ def _gate(path: Path, *, ok: bool = True) -> GateResult:
         passed={check: ok for check in CHECKS},
         log="passed" if ok else "failed",
         evidence_hash="evidence",
+        candidate_hash=hashlib.sha256(path.read_bytes()).hexdigest(),
     )
 
 

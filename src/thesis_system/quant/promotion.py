@@ -1,5 +1,6 @@
 """Host-owned promotion of a gated scratch tool into the reusable quant library."""
 
+import hashlib
 import os
 import shutil
 from pathlib import Path
@@ -75,10 +76,13 @@ def promote_candidate(
         raise ValueError("Gate result is not bound to this exact scratch candidate")
 
     candidate_entry = _candidate_entry(candidate, scratch_root)
+    if candidate_entry.content_hash != gate.candidate_hash:
+        raise ValueError("Candidate contents differ from the passing gate")
     if candidate_entry.status != "unreviewed":
         raise ValueError("Newly promoted tools must be marked unreviewed")
     current = {entry.id: entry for entry in entries(library_root)}
     prior = current.get(candidate_entry.id)
+    destination = library_root / candidate_entry.tier / candidate.name
     if prior is not None:
         if prior.tier != candidate_entry.tier or candidate_entry.version <= prior.version:
             raise ValueError("A replacement must retain tier and increase its version")
@@ -104,6 +108,8 @@ def promote_candidate(
     previous_source = destination.read_bytes() if destination.exists() else None
     try:
         shutil.copyfile(candidate, temporary)
+        if hashlib.sha256(temporary.read_bytes()).hexdigest() != gate.candidate_hash:
+            raise ValueError("Candidate changed during promotion")
         os.replace(temporary, destination)
         rebuild_index(library_root=library_root, index_path=index_path)
         promoted = next(entry for entry in entries(library_root) if entry.id == candidate_entry.id)

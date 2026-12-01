@@ -124,7 +124,9 @@ class MarketDataValidator:
             issues.append(
                 self._error("option_locked_or_crossed", "Option contract is locked or crossed.")
             )
-        if option.underlying_price is not None:
+        if option.expiry < now.date():
+            issues.append(self._error("option_expired", "Option contract has expired."))
+        if option.underlying_price is not None and underlying.bid + underlying.ask > 0:
             underlying_mid = (underlying.bid + underlying.ask) / 2
             deviation = abs(option.underlying_price - underlying_mid) / underlying_mid
             if deviation > self._cfg.max_chain_underlying_deviation_pct:

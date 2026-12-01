@@ -7,7 +7,7 @@ whether each record is usable and preserves rejection reasons alongside the snap
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Freshness = Literal["live", "cached_historical"]
 OptionRight = Literal["call", "put"]
@@ -39,6 +39,7 @@ class DataProvenance(BaseModel):
 class UnderlyingQuote(BaseModel):
     """A provider-normalized underlying quote; freshness is carried in provenance."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
     symbol: str = Field(min_length=1)
     bid: float = Field(ge=0)
     ask: float = Field(ge=0)
@@ -48,6 +49,7 @@ class UnderlyingQuote(BaseModel):
 class OptionQuote(BaseModel):
     """One normalized contract quote from an option chain."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
     contract_symbol: str = Field(min_length=1)
     underlying_symbol: str = Field(min_length=1)
     expiry: date
