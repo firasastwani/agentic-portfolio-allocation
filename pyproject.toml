@@ -5,6 +5,7 @@ description = "Agentic trading thesis system: turns a plain-language thesis into
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "duckdb>=1.4.4",
     "langchain>=1.5.2",
     "langchain-openai>=1.8.5",
     "langgraph>=1.2.24",

@@ -1,0 +1,34 @@
+"""Typed research evidence records passed to critic and decision agents."""
+
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+from thesis_system.domain.market import _require_aware
+
+SourceTier = Literal["primary", "reputable_secondary", "analyst", "social"]
+EvidenceKind = Literal["fact", "inference"]
+EvidenceDirection = Literal["supports", "contradicts", "context"]
+
+
+class ResearchEvidence(BaseModel):
+    """One traceable item of research; it is not itself a claim conclusion."""
+
+    id: str = Field(min_length=1)
+    claim_id: str = Field(min_length=1)
+    statement: str = Field(min_length=1)
+    source_reference: str = Field(min_length=1)
+    publisher: str = Field(min_length=1)
+    published_at: date | None = None
+    retrieved_at: datetime
+    source_tier: SourceTier
+    kind: EvidenceKind
+    direction: EvidenceDirection
+    limitations: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _retrieval_time_is_aware(self) -> "ResearchEvidence":
+        _require_aware(self.retrieved_at, "retrieved_at")
+        return self
+
