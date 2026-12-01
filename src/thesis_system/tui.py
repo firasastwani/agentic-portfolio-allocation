@@ -3,7 +3,7 @@
 import argparse
 import os
 import sqlite3
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -32,7 +32,8 @@ from thesis_system.market_data import (
     WebullMarketData,
 )
 from thesis_system.market_data.validation import MarketDataValidator
-from thesis_system.monitor import due_reviews
+from thesis_system.monitor import PriceObservation, due_reviews, monitor_price
+from thesis_system.quant.generalization import work_once
 from thesis_system.quant.workflow import model_author
 from thesis_system.replay import ReplayCase, replay_context
 from thesis_system.storage import Store
@@ -264,14 +265,52 @@ def main() -> None:
         metavar="WORKSPACE",
         help="Record due recommendation reviews locally and exit",
     )
+    modes.add_argument(
+        "--generalize-once",
+        type=Path,
+        metavar="WORKSPACE",
+        help="Process one queued tool with the configured quant author",
+    )
+    modes.add_argument(
+        "--monitor-price",
+        nargs=2,
+        type=Path,
+        metavar=("WORKSPACE", "OBSERVATION"),
+        help="Check a local manual-position observation and exit",
+    )
     args = parser.parse_args()
+    if args.monitor_price:
+        workspace, path = args.monitor_price
+        db = workspace / "state.db"
+        if not db.is_file():
+            parser.error("Monitor workspace must already contain state.db")
+        observation = PriceObservation.model_validate_json(path.read_bytes())
+        cfg = load_app_config(Settings.from_env().app_config_path)
+        notice = monitor_price(
+            Store(db),
+            workspace / "journal",
+            observation,
+            datetime.now(UTC),
+            cfg.market_data.validation,
+        )
+        if notice:
+            print(notice.model_dump_json())
+        return
+    if args.generalize_once:
+        db = Path(args.generalize_once) / "state.db"
+        if not db.is_file():
+            parser.error("Generalization workspace must already contain state.db")
+        cfg = load_app_config(Settings.from_env().app_config_path)
+        job = work_once(Store(db), cfg.quant.sandbox, model_author(cfg.models))
+        print(f"{job.id}: {job.status}" if job else "No available generalization job.")
+        return
     if args.review_due:
         workspace = Path(args.review_due)
         db = workspace / "state.db"
         if not db.is_file():
             parser.error("Review workspace must already contain state.db")
-        for notice in due_reviews(Store(db), workspace / "journal", date.today()):
-            print(notice)
+        for reminder in due_reviews(Store(db), workspace / "journal", date.today()):
+            print(reminder)
         return
     if args.replay:
         replay = ReplayCase.model_validate_json(args.replay.read_bytes())

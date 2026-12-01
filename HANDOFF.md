@@ -1,5 +1,49 @@
 # Development handoff
 
+## Durable generalization worker and local price monitor
+
+The generalization worker processes one queued specialized version per invocation, with a
+three-attempt limit. Queue state, failure classification and stage audit events are durable.
+OS locks serialize workers and library builds and release on process exit. The worker gives
+the author bounded, receipt-verified predecessor source and explicit direct dependencies.
+It builds or reuses a promoted foundation, then gates a versioned refactor, including running
+the old and new implementations against the independent cases. Failed candidates stay out of
+the library. Recovery recognizes an already-promoted refactor after an interrupted final state
+write. Production execution resolves promotion receipts and exact source hashes for up to three
+direct general dependencies and mounts only their verified bytes read-only in Docker.
+Transitive dependency chains are refused.
+
+The Docker integration uses a synthetic, nonfinancial author. It covers a missing independent
+reference file, a failing refactor, successful retry without rebuilding the foundation, restart
+after promotion, deduplication, execution on an unseen input, and rejection when a dependency
+or its receipt is missing. No live generation or financial accuracy claim follows from this test.
+The explicit maintenance command is `thesis --generalize-once WORKSPACE`. It uses the configured
+model if a job reaches authoring. The test injects its own author and makes no API call.
+
+The local price monitor accepts an explicit manual-open position observation and a normalized
+market snapshot. It checks the reviewed ticket hash, regular session, quote validity and
+timestamp, and the exact option contract where applicable. A bid crossing a target or
+invalidation level specified on the ticket produces a deduplicated SQLite event and Markdown
+review file. It does not fetch account data or infer a fill from ticket approval. The CLI is
+`thesis --monitor-price WORKSPACE OBSERVATION.json`; its clock is current UTC. Tests use a
+fixed fixture clock and cover both levels, stale data, missing review, wrong hash, unplaced
+input, duplicate observations, and journal repair. Scheduling, external delivery, and live
+market ingestion are outside this verified path.
+
+Reproduce from the original checkout:
+
+```sh
+THESIS_TEST_DOCKER=1 uv run --offline pytest -q # 90 passed in 21.67s
+uv run --offline ruff check .                 # all checks passed
+uv run --offline mypy src tests               # no issues in 83 source files
+uv run --offline thesis --help                # both maintenance commands listed
+```
+
+Remaining financial work includes independent numeric reference cases and tolerances for the
+actual bootstrap quantities, validated production financial tools, richer primary-document
+analysis, and full position rules for scale-out, expiry, earnings and IV. The tests used the
+cached digest-pinned Docker image. Webull and paid model services were disconnected.
+
 ## Objection sizing, gated option draft and local reminders
 
 Risk config v2 selects a 50% reduction for each unresolved material objection, rounded down

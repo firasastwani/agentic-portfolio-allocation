@@ -129,9 +129,41 @@ class Store:
                 (kind, record_id, record.model_dump_json(), _now()),
             )
 
+    def next_generalization_id(self, attempts: int) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT id FROM record WHERE kind='generalization_task'
+                AND (json_extract(body,'$.status') IN ('queued','running') OR
+                    (json_extract(body,'$.status')='failed'
+                     AND coalesce(json_extract(body,'$.attempts'),0) < ?))
+                ORDER BY CASE json_extract(body,'$.status') WHEN 'running' THEN 0
+                    WHEN 'queued' THEN 1 ELSE 2 END, created_at,id LIMIT 1
+            """,
+                (attempts,),
+            ).fetchone()
+        return str(row[0]) if row else None
+
+    def update_generalization(
+        self, task_id: str, record: BaseModel, event: str, payload: dict[str, Any]
+    ) -> None:
+        with self._connect() as conn:
+            if (
+                conn.execute(
+                    "UPDATE record SET body=? WHERE kind='generalization_task' AND id=?",
+                    (record.model_dump_json(), task_id),
+                ).rowcount
+                != 1
+            ):
+                raise KeyError(task_id)
+            conn.execute(
+                "INSERT INTO audit_event(at,kind,payload) VALUES(?,?,?)",
+                (_now(), event, json.dumps({"task_id": task_id, **payload})),
+            )
+
     def put_record_once_with_audit(
         self, kind: str, record_id: str, record: BaseModel, event: str, payload: dict[str, Any]
-    ) -> None:
+    ) -> bool:
         with self._connect() as conn:
             inserted = conn.execute(
                 "INSERT INTO record(kind,id,body,created_at) VALUES(?,?,?,?) "
@@ -143,6 +175,7 @@ class Store:
                     "INSERT INTO audit_event(at,kind,payload) VALUES(?,?,?)",
                     (_now(), event, json.dumps(payload)),
                 )
+            return bool(inserted)
 
     def get_record(self, kind: str, record_id: str, model: type[M]) -> M:
         with self._connect() as conn:

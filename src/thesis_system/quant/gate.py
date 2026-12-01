@@ -83,7 +83,7 @@ def _failed(tool_path: Path, message: str, *, static: bool = False) -> GateResul
     )
 
 
-def _static_check(tool_path: Path) -> str | None:
+def _static_check(tool_path: Path, dependencies: frozenset[str] = frozenset()) -> str | None:
     """Reject filesystem, process, network, and dynamic-code capabilities before execution."""
     if tool_path.suffix != ".py" or not tool_path.is_file():
         return "Tool must be an existing Python file"
@@ -104,9 +104,15 @@ def _static_check(tool_path: Path) -> str | None:
         return f"Tool metadata missing required fields: {sorted(missing)}"
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            names = [alias.name for alias in node.names]
+            if isinstance(node, ast.ImportFrom) and (node.level or not node.module):
+                return "Relative imports are disallowed"
+            names = (
+                [node.module or ""]
+                if isinstance(node, ast.ImportFrom)
+                else [alias.name for alias in node.names]
+            )
             roots = [name.split(".", maxsplit=1)[0] for name in names]
-            if any(root not in _ALLOWED_IMPORT_ROOTS for root in roots):
+            if any(root not in _ALLOWED_IMPORT_ROOTS | dependencies for root in roots):
                 return f"Disallowed import in tool: {', '.join(names)}"
         if isinstance(node, ast.Name) and node.id in _BANNED_NAMES:
             return f"Disallowed dynamic or I/O capability in tool: {node.id}"
@@ -121,6 +127,7 @@ def run_gate(
     image: str,
     limits: SandboxLimits,
     canonical_tool_path: Path | None = None,
+    dependencies: dict[str, bytes] | None = None,
 ) -> GateResult:
     """Run a candidate-owned test suite twice inside Docker, under host-owned policy.
 
@@ -132,7 +139,8 @@ def run_gate(
     candidate_hash = (
         hashlib.sha256(tool_path.read_bytes()).hexdigest() if tool_path.is_file() else None
     )
-    if static_error := _static_check(tool_path):
+    allowed = frozenset(f"quantdep_{name}" for name in dependencies or {})
+    if static_error := _static_check(tool_path, allowed):
         return _failed(tool_path, static_error)
     if not suite_path.is_file() or suite_path.suffix != ".py":
         return _failed(tool_path, "Gate suite must be an existing Python file", static=True)
@@ -146,14 +154,14 @@ def run_gate(
     inputs = [tool_path, reference_cases_path]
     if canonical_tool_path is not None:
         canonical_tool_path = canonical_tool_path.resolve()
-        if canonical_error := _static_check(canonical_tool_path):
+        if canonical_error := _static_check(canonical_tool_path, allowed):
             return _failed(
                 tool_path, f"Canonical comparison tool is invalid: {canonical_error}", static=True
             )
         inputs.append(canonical_tool_path)
     try:
-        first = run_in_sandbox(suite_path, inputs, limits, image=image)
-        second = run_in_sandbox(suite_path, inputs, limits, image=image)
+        first = run_in_sandbox(suite_path, inputs, limits, image=image, dependencies=dependencies)
+        second = run_in_sandbox(suite_path, inputs, limits, image=image, dependencies=dependencies)
         first_evidence = _SuiteEvidence.model_validate(first)
         second_evidence = _SuiteEvidence.model_validate(second)
         suite_checks = first_evidence.validated_checks()
@@ -171,9 +179,16 @@ def run_gate(
                 for case in references.cases:
                     payload.write_text(json.dumps(case.payload, allow_nan=False))
                     expected = json.dumps(case.expected, sort_keys=True, allow_nan=False)
-                    for _ in range(2):
+                    modules = [tool_path, tool_path]
+                    if canonical_tool_path is not None:
+                        modules.append(canonical_tool_path)
+                    for module in modules:
                         actual = run_in_sandbox(
-                            RUNNER_PATH, [tool_path, payload], limits, image=image
+                            RUNNER_PATH,
+                            [module, payload],
+                            limits,
+                            image=image,
+                            dependencies=dependencies,
                         )
                         if json.dumps(actual, sort_keys=True, allow_nan=False) != expected:
                             return _failed(
@@ -185,6 +200,9 @@ def run_gate(
     evidence = json.dumps(
         {
             "candidate": candidate_hash,
+            "dependencies": {
+                k: hashlib.sha256(v).hexdigest() for k, v in (dependencies or {}).items()
+            },
             "suite": hashlib.sha256(suite_path.read_bytes()).hexdigest(),
             "independent_cases": references.model_dump(),
             "image": image,

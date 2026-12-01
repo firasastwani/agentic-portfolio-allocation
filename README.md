@@ -23,6 +23,19 @@ fails closed with a clarification request.
 
 ## Development
 
+Run the worker integration offline with
+`THESIS_TEST_DOCKER=1 uv run --offline pytest -q tests/test_generalization_worker.py`.
+It uses a simulated author and a temporary registry. An explicit maintenance invocation
+with `thesis --generalize-once WORKSPACE` uses the configured author and processes at most
+one eligible job. Independent reference cases must already exist for the specialized tool
+and its deterministic foundation ID in `quant_tools/reference_cases/`.
+
+`thesis --monitor-price WORKSPACE OBSERVATION.json` checks one local price observation.
+The JSON contains `ticket_id`, `ticket_hash`, `position_state`, `opened_at`, and a normalized
+`snapshot`. Only an explicitly reported `manual_open` position linked to the reviewed ticket
+can trigger its optional `target_bid` or `invalidation_bid` rule. New notices appear locally
+in the workspace journal and audit log.
+
 To check a previously reviewed recommendation for dated invalidation conditions, enter
 `review due` in the TUI, or run `uv run --offline thesis --review-due .replay-workspace`
 against an existing replay workspace. Each new reminder is recorded locally in the audit

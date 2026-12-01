@@ -1,5 +1,7 @@
 """Host-owned construction and reuse. Authoring input contains no thesis or account data."""
 
+import ast
+import fcntl
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -19,8 +21,10 @@ from thesis_system.quant.registry import (
     ToolEntry,
     _entry_from_module,
     _source_path,
+    build_context_packet,
     entries,
 )
+from thesis_system.quant.runtime import approved_sources
 from thesis_system.quant.sandbox import SandboxLimits
 from thesis_system.storage import Store
 
@@ -51,6 +55,8 @@ def model_author(models: ModelsConfig) -> Author:
                     "property_tests, external_cross_check, canonical_agreement, "
                     "mutation_and_coverage. The suite gets candidate, independent references "
                     "and optional predecessor paths as argv, and must "
+                    "import selected dependencies as quantdep_<id> and declare dependency_hashes "
+                    "in the tool metadata. A repaired specialization declares uses_general. "
                     "print JSON with checks and summary. Report missing evidence as failure.",
                 ),
                 (
@@ -59,6 +65,10 @@ def model_author(models: ModelsConfig) -> Author:
                         {
                             "request": context.request.model_dump(),
                             "dependencies": context.dependencies.model_dump(),
+                            "predecessor": context.predecessor.model_dump()
+                            if context.predecessor
+                            else None,
+                            "mode": context.mode,
                             "reference_cases": json.loads(references),
                         }
                     ),
@@ -80,6 +90,25 @@ def build_tool(
     *,
     root: Path = LIBRARY_ROOT.parent,
     replace: bool = False,
+    predecessor: ToolEntry | None = None,
+) -> ToolEntry:
+    root.mkdir(exist_ok=True, parents=True)
+    with (root / ".build.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _build_locked(
+            request, author, sandbox, store, root=root, replace=replace, predecessor=predecessor
+        )
+
+
+def _build_locked(
+    request: ConstructionRequest,
+    author: Author,
+    sandbox: QuantSandboxConfig,
+    store: Store,
+    *,
+    root: Path,
+    replace: bool,
+    predecessor: ToolEntry | None,
 ) -> ToolEntry:
     library = root / "library"
     context = prepare_construction(
@@ -89,8 +118,25 @@ def build_tool(
         scratch_root=root / "scratch",
     )
     prior = next((e for e in entries(library) if e.id == request.tool_id), None)
+    if predecessor:
+        if not store.promotion_evidence(
+            predecessor.id, predecessor.version, predecessor.content_hash
+        ):
+            raise ValueError("Predecessor has no promotion receipt")
+        context.predecessor = build_context_packet(
+            request.query, [predecessor], library_root=library
+        )
+    pins = {s.entry.id: s.entry.content_hash for s in context.dependencies.dependencies}
+    sources = approved_sources(request.dependency_ids, pins, library, store)
     if prior and not replace:
-        if prior.status == "demoted" or not prior.canonical or prior.tier != request.tier:
+        if (
+            prior.status == "demoted"
+            or not prior.canonical
+            or prior.tier != request.tier
+            or prior.dependency_hashes != pins
+            or prior.dependencies != request.dependency_ids
+            or not store.promotion_evidence(prior.id, prior.version, prior.content_hash)
+        ):
             raise ValueError("Existing tool is ineligible for reuse")
         return prior
     references = root / "reference_cases" / f"{request.tool_id}.json"
@@ -102,8 +148,29 @@ def build_tool(
     artifacts = materialize_artifacts(context, author(context, reference_text))
     path = Path(artifacts.candidate_path)
     entry = _entry_from_module(request.tier, path, root / "scratch")
-    if entry.id != request.tool_id or entry.dependencies != request.dependency_ids:
+    if (
+        entry.id != request.tool_id
+        or entry.dependencies != request.dependency_ids
+        or entry.dependency_hashes != pins
+    ):
         raise ValueError("Authored metadata does not match the requested identity and dependencies")
+    if predecessor and replace:
+        if (
+            prior != predecessor
+            or entry.quantity != prior.quantity
+            or entry.canonical != prior.canonical
+            or entry.foundation_status != "uses_general"
+            or entry.version != prior.version + 1
+        ):
+            raise ValueError("Refactor must preserve identity and advance one version")
+        imports = {
+            alias.name
+            for node in ast.walk(ast.parse(path.read_text()))
+            if isinstance(node, ast.Import)
+            for alias in node.names
+        }
+        if not all(f"quantdep_{name}" in imports for name in pins):
+            raise ValueError("Refactor must import each approved foundation")
     gate = run_gate(
         path,
         Path(artifacts.suite_path),
@@ -111,6 +178,7 @@ def build_tool(
         image=sandbox.image,
         limits=SandboxLimits(sandbox.cpus, sandbox.memory_mb, sandbox.wall_time_s),
         canonical_tool_path=_source_path(prior, library) if prior else None,
+        dependencies=sources,
     )
     if not gate.ok:
         store.audit("quant_gate_failed", {"tool_id": entry.id, "checks": gate.passed})

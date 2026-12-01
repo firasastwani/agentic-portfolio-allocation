@@ -29,6 +29,7 @@ class ToolEntry(BaseModel):
     outputs: list[str]
     assumptions: list[str]
     dependencies: list[str]
+    dependency_hashes: dict[str, str] = Field(default_factory=dict)
     foundation_status: FoundationStatus
     scope: str
     domain_behavior: str

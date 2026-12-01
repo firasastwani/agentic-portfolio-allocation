@@ -18,6 +18,12 @@ class InstrumentComparison(BaseModel):
     options: str = Field(min_length=1)
     exit_plan: str = Field(min_length=1)
     change_mind: str = Field(min_length=1)
+    target_bid: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False, exclude_if=lambda v: v is None
+    )
+    invalidation_bid: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False, exclude_if=lambda v: v is None
+    )
 
 
 class ShareComparison(InstrumentComparison):

@@ -84,6 +84,7 @@ def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
             },
             runtime.context.quant_sandbox,
             library_root=library,
+            store=runtime.context.store,
         )
         result = QuantResult(
             id=new_id("quant"),
