@@ -24,13 +24,17 @@ def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     candidates = search("instrument comparison")
     build_blocker = None
     if (
-        snapshot_id and runtime.context.quant_author and runtime.context.quant_sandbox
+        snapshot_id
+        and runtime.context.quant_author
+        and runtime.context.quant_sandbox
         and not any(e.canonical and e.quantity == "instrument_comparison" for e in candidates)
     ):
         try:
-            bootstrap(runtime.context.quant_author, runtime.context.quant_sandbox, runtime.context.store)
+            bootstrap(
+                runtime.context.quant_author, runtime.context.quant_sandbox, runtime.context.store
+            )
         except (OSError, ValueError) as error:
-            build_blocker = f"Quant construction blocked ({type(error).__name__}). See the independent references and gate audit."
+            build_blocker = f"Quant construction blocked ({type(error).__name__})."
         else:
             candidates = search("instrument comparison")
     selected = [
@@ -63,7 +67,9 @@ def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         outputs = run_saved_tool(
             tool,
             {
-                "thesis": thesis.model_dump(mode="json", include={"id", "tickers", "direction", "horizon"}),
+                "thesis": thesis.model_dump(
+                    mode="json", include={"id", "tickers", "direction", "horizon"}
+                ),
                 "market_snapshot": snapshot.model_dump(mode="json"),
             },
             runtime.context.quant_sandbox,
@@ -91,7 +97,8 @@ def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         thesis_id=thesis_id,
         snapshot_id=snapshot_id,
         status="blocked",
-        blocking_reason=build_blocker or (
+        blocking_reason=build_blocker
+        or (
             "No gate-passing canonical instrument-comparison tool is available; no quantitative "
             "recommendation was produced."
         ),

@@ -27,7 +27,8 @@ def decide(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         id=new_id("decision"),
         outcome="wait",
         objections=ledger,
-        what_would_change_mind=" ".join(item.text for item in ledger) or "A risk-checked candidate and supported decision are required.",
+        what_would_change_mind=" ".join(item.text for item in ledger)
+        or "A risk-checked candidate and supported decision are required.",
         model="host-fallback",
         prompt_version="decision.fallback.v1",
     )

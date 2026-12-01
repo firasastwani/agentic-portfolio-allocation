@@ -23,6 +23,17 @@ fails closed with a clarification request.
 
 ## Development
 
+Run a synthetic case with the normal interactive shell and a separate local journal:
+
+```sh
+uv run --offline thesis --replay tests/fixtures/replay/thin_chain.json
+```
+
+Press Enter on the prefilled thesis, enter `confirm` after checking the claim, and enter
+`approve` or `reject` to record the review. The fixture includes a zero-open-interest option
+and contradictory earnings evidence. The expected outcome is wait. Replay writes its records
+under `.replay-workspace/` and uses local substitutes for the model and provider clients.
+
 ```sh
 uv run pytest
 uv run ruff check . && uv run ruff format --check .

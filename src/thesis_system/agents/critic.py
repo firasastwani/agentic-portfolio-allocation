@@ -1,4 +1,5 @@
 """Identify missing evidence and candidate risks from the persisted run."""
+
 from langgraph.runtime import Runtime
 
 from thesis_system.domain.evidence import ResearchEvidence
@@ -12,11 +13,15 @@ from thesis_system.ids import new_id
 def critique(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     store = runtime.context.store
     thesis = store.get_record("thesis", state["thesis_id"], Thesis)
-    evidence = [store.get_record("evidence", eid, ResearchEvidence) for eid in state.get("evidence_ids", [])]
+    evidence = [
+        store.get_record("evidence", eid, ResearchEvidence) for eid in state.get("evidence_ids", [])
+    ]
     ledger: list[Objection] = []
 
     def missing(target: str, reason: str) -> None:
-        ledger.append(Objection(id=new_id("objection"), severity="fatal", target=target, text=reason))
+        ledger.append(
+            Objection(id=new_id("objection"), severity="fatal", target=target, text=reason)
+        )
 
     if not thesis.claims or thesis.clarification_questions:
         missing(thesis.id, "The thesis needs clarification before it can be tested.")
@@ -26,11 +31,21 @@ def critique(state: RunState, runtime: Runtime[RunContext]) -> RunState:
             missing(claim.id, "No sourced fact supports this claim.")
         for row in items:
             if row.direction == "contradicts":
-                ledger.append(Objection(id=new_id("objection"), severity="material", target=claim.id,
-                    text=row.statement, evidence_ids=[row.id]))
+                ledger.append(
+                    Objection(
+                        id=new_id("objection"),
+                        severity="material",
+                        target=claim.id,
+                        text=row.statement,
+                        evidence_ids=[row.id],
+                    )
+                )
     if not state.get("portfolio_snapshot_id"):
         missing("portfolio", "Current read-only portfolio context is unavailable.")
-    quant_results = [store.get_record("quant_result", qid, QuantResult) for qid in state.get("quant_result_ids", [])]
+    quant_results = [
+        store.get_record("quant_result", qid, QuantResult)
+        for qid in state.get("quant_result_ids", [])
+    ]
     if not quant_results or any(q.status != "complete" for q in quant_results):
         missing("instrument_comparison", "A gated quantitative comparison is required.")
     for objection in ledger:

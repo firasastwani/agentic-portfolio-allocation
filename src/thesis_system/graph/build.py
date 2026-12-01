@@ -4,11 +4,11 @@ human gate, execution.
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.runtime import Runtime
 from langgraph.types import Checkpointer
 
 from thesis_system.agents.critic import critique
 from thesis_system.agents.decision import decide
-from langgraph.runtime import Runtime
 from thesis_system.agents.macro import macro
 from thesis_system.agents.market_data import fetch_market_data
 from thesis_system.agents.orchestrator import (

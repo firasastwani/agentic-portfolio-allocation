@@ -1,7 +1,9 @@
 """Textual chat shell: submit a thesis, review the draft ticket, approve or reject."""
 
+import argparse
 import os
 import sqlite3
+from pathlib import Path
 from typing import Any, ClassVar
 
 from dotenv import load_dotenv
@@ -30,6 +32,7 @@ from thesis_system.market_data import (
 )
 from thesis_system.market_data.validation import MarketDataValidator
 from thesis_system.quant.workflow import model_author
+from thesis_system.replay import ReplayCase, replay_context
 from thesis_system.storage import Store
 from thesis_system.workspace import init_workspace, read_memory
 
@@ -59,12 +62,21 @@ class ThesisApp(App[None]):
     AUTO_FOCUS = "Input"
     BINDINGS: ClassVar[list[BindingType]] = [("ctrl+q", "quit", "Quit")]
 
-    def __init__(self, settings: Settings, *, configure_market_data: bool = True) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        configure_market_data: bool = True,
+        replay: ReplayCase | None = None,
+    ) -> None:
         super().__init__()
         self.settings = settings
         init_workspace(settings.workspace)
         app_config = load_app_config(settings.app_config_path)
         market_data = None
+        self.replay = replay
+        if replay is not None:
+            configure_market_data = False
         portfolio_source = None
         if configure_market_data:
             client = api_client(WebullCredentials.from_env(), app_config.webull, settings.workspace)
@@ -91,11 +103,18 @@ class ThesisApp(App[None]):
             quant_sandbox=app_config.quant.sandbox,
             quant_author=model_author(app_config.models) if configure_market_data else None,
             journal_dir=settings.workspace / "journal",
-            evidence_source=PublicSources(os.environ.get("SEC_USER_AGENT")) if configure_market_data else None,
+            evidence_source=PublicSources(os.environ.get("SEC_USER_AGENT"))
+            if configure_market_data
+            else None,
         )
+        if replay is not None:
+            self.context = replay_context(
+                self.context, replay, settings.workspace, app_config.market_data.validation
+            )
         self._checkpoint_conn = sqlite3.connect(settings.checkpoint_db, check_same_thread=False)
         self.graph = build_graph(
-            SqliteSaver(self._checkpoint_conn), review_claims=configure_market_data
+            SqliteSaver(self._checkpoint_conn),
+            review_claims=configure_market_data or replay is not None,
         )
         self._claim_review = False
         self._can_confirm = False
@@ -110,6 +129,9 @@ class ThesisApp(App[None]):
 
     def on_mount(self) -> None:
         self._say(f"{DISCLAIMER}\nMode: recommend-only. {HELP}")
+        if self.replay is not None:
+            self._say("Offline fixture replay. Press Enter to review the recorded thesis.")
+            self.query_one(Input).value = self.replay.raw_thesis
 
     def on_unmount(self) -> None:
         self._checkpoint_conn.close()
@@ -160,7 +182,9 @@ class ThesisApp(App[None]):
                 durability="sync",
             )
         except Exception as e:
-            self.call_from_thread(self._finish, None, thread_id, f"Run failed ({type(e).__name__}).")
+            self.call_from_thread(
+                self._finish, None, thread_id, f"Run failed ({type(e).__name__})."
+            )
             return
         self.call_from_thread(self._finish, result, thread_id, None)
 
@@ -205,6 +229,15 @@ class ThesisApp(App[None]):
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--replay", type=Path, help="Run a synthetic fixture without credentials")
+    args = parser.parse_args()
+    if args.replay:
+        replay = ReplayCase.model_validate_json(args.replay.read_bytes())
+        config = Path("config")
+        settings = Settings(Path(".replay-workspace"), config / "risk.toml", config / "app.toml")
+        ThesisApp(settings, replay=replay).run()
+        return
     load_dotenv()
     settings = Settings.from_env()
     load_app_config(settings.app_config_path)

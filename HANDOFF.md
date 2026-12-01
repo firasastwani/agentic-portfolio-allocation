@@ -1,5 +1,61 @@
 # Development handoff
 
+## Verified recommend-only checkpoint, 2026-12-01
+
+Use the original `Agentic Portfolio Allocation` folder on
+`codex/allocation-recommend-only`. The milestone notes below this section describe
+earlier work. Where they conflict, this section records the verified state.
+
+- The interactive graph parses and persists claims, pauses for confirmation or a complete
+  revision, and fans out only after confirmation. The graph ends in a persisted local review.
+  It contains no execution node. Approval records a review and the position remains unplaced.
+- Market collection archives the report. Quant checks snapshot, ticker, contract identities
+  and validation before passing eligible rows to the sandbox. Rejected rows remain in the archive.
+- Quant searches for a matching canonical comparison. A build coordinator requests model-authored
+  artifacts, requires independently supplied references, calls the gate, and checks the source
+  hash at promotion. Bootstrap and post-use queue creation are wired; no financial tool has been
+  generated or promoted in this verification.
+- Research can retrieve public SEC filing metadata and macro can retrieve the FRED ten-year rate.
+  Filing existence is only context. The portfolio adapter exposes account reads only.
+  The critic records missing evidence and contrary observations. The current decision fallback
+  waits. Drafts, hash-bound reviews, and local Markdown journals are persisted.
+- A synthetic replay now exercises the normal TUI, including an incomplete parse, claim revision,
+  confirmation, parallel collection, zero-open-interest rejection, blocked quant, contrary
+  evidence, wait ticket, approval, and journal inspection. Replay does not load dotenv, create a
+  Webull client, invoke a model, or launch Docker. Its SQLite files and journal go under
+  `.replay-workspace/`. Do not use private workspace files as fixtures.
+
+Reproduce from the repository root:
+
+```sh
+uv run --offline pytest -q    # 76 passed
+uv run --offline ruff check . # all checks passed
+uv run --offline mypy src tests # no issues in 79 source files
+uv run --offline thesis --help
+uv run --offline thesis --replay tests/fixtures/replay/thin_chain.json
+```
+
+The TUI replay is exercised in `tests/test_tui.py`; it expects wait and records
+`approved, placed: not_placed`. The final command starts an interactive session.
+
+### Remaining work in priority order
+
+1. Supply independent quantitative reference cases, verify candidate results independently
+   of authored suite self-reports, and implement direct dependency execution and the durable
+   generalization worker. Verify build, failed gate, promotion, replacement and reuse together
+   through fake model/sandbox boundaries. Real model generation requires an authorized funded
+   model or a supported local author; the configured API is unfunded. Real sandbox verification
+   needs a running Docker daemon and the configured pinned image. Neither was exercised here.
+2. Extend source analysis beyond filing indexes and the single macro series. Reconcile current
+   claim support and counterevidence against the actual documents. Exercise portfolio overlap,
+   provider errors and source freshness with fake responses. Keep Webull disconnected for tests.
+3. Implement bounded critic and decision analysis with checked citations and complete objections,
+   material-objection sizing, independent risk checks, the comparison and detailed ticket fields.
+   Add a genuinely eligible synthetic positive control as well as direction-flip, planted-flaw
+   and proceed-rate evaluations. The current wait result verifies only the blocked path.
+4. Finish journal follow-up and deduplicated local notify-only monitoring with fixtures. No external
+   message, real or paper placement, provider smoke test, paid API call, push or merge is needed.
+
 ## Purpose and source of truth
 
 This repository is a thesis-to-trade system: the user supplies an investment thesis and the system

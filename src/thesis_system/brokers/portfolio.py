@@ -33,7 +33,11 @@ class WebullPortfolio:
         if not isinstance(positions, list):
             raise ValueError("Unexpected account position format")
         symbols = {row.get("underlying_symbol") or row["symbol"] for row in positions}
-        return PortfolioContext(ticker=ticker, retrieved_at=datetime.now(UTC),
-                                currency=balance["total_asset_currency"],
-                                equity=balance["total_net_liquidation_value"],
-                                has_overlap=ticker in symbols, source="webull.account_v2")
+        return PortfolioContext(
+            ticker=ticker,
+            retrieved_at=datetime.now(UTC),
+            currency=balance["total_asset_currency"],
+            equity=balance["total_net_liquidation_value"],
+            has_overlap=ticker in symbols,
+            source="webull.account_v2",
+        )

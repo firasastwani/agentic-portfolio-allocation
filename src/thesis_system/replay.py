@@ -1,0 +1,93 @@
+"""Recorded provider responses for running the real graph without network or model access."""
+
+from dataclasses import replace
+from pathlib import Path
+
+from pydantic import AwareDatetime, BaseModel, Field
+
+from thesis_system.agents.thesis_parser import ThesisParse
+from thesis_system.config import MarketDataValidationConfig
+from thesis_system.domain.evidence import EvidenceCollectionAgent, ResearchEvidence
+from thesis_system.domain.market import MarketSnapshot
+from thesis_system.domain.portfolio import PortfolioContext
+from thesis_system.domain.thesis import Thesis
+from thesis_system.graph.state import RunContext
+from thesis_system.ids import new_id
+from thesis_system.market_data.pipeline import MarketDataPipeline
+from thesis_system.market_data.session import UsEquityMarketCalendar
+from thesis_system.market_data.snapshots import SnapshotArchive
+from thesis_system.market_data.validation import MarketDataValidator
+
+
+class RecordedEvidence(BaseModel):
+    agent: EvidenceCollectionAgent
+    claim_index: int = Field(ge=0)
+    item: ResearchEvidence
+
+
+class ReplayCase(BaseModel):
+    raw_thesis: str
+    parsed: ThesisParse
+    observed_at: AwareDatetime
+    snapshot: MarketSnapshot
+    portfolio: PortfolioContext
+    evidence: list[RecordedEvidence]
+
+
+class ReplayProviders:
+    model_name = "fixture-parser"
+
+    def __init__(self, case: ReplayCase, archive: SnapshotArchive) -> None:
+        self.case = case
+        self.archive = archive
+
+    def parse(self, raw_thesis: str) -> ThesisParse:
+        if raw_thesis != self.case.raw_thesis:
+            return ThesisParse(
+                direction="neutral",
+                horizon="unknown",
+                clarification_questions=["Use the recorded thesis for this replay."],
+            )
+        return self.case.parsed
+
+    def fetch_full_option_chain(self, ticker: str) -> MarketSnapshot:
+        if ticker != self.case.snapshot.ticker:
+            raise ValueError("Replay ticker mismatch")
+        snapshot = self.case.snapshot.model_copy(update={"id": new_id("snapshot")})
+        self.archive.save(snapshot)
+        return snapshot
+
+    def portfolio(self, ticker: str) -> PortfolioContext:
+        if ticker != self.case.portfolio.ticker:
+            raise ValueError("Replay portfolio mismatch")
+        return self.case.portfolio
+
+    def collect(self, agent: EvidenceCollectionAgent, thesis: Thesis) -> list[ResearchEvidence]:
+        return [
+            row.item.model_copy(update={"claim_id": thesis.claims[row.claim_index].id})
+            for row in self.case.evidence
+            if row.agent == agent
+        ]
+
+
+def replay_context(
+    context: RunContext, case: ReplayCase, workspace: Path, validation: MarketDataValidationConfig
+) -> RunContext:
+    archive = SnapshotArchive(workspace)
+    providers = ReplayProviders(case, archive)
+    pipeline = MarketDataPipeline(
+        providers,
+        MarketDataValidator(validation),
+        archive,
+        UsEquityMarketCalendar(),
+        clock=lambda: case.observed_at,
+    )
+    return replace(
+        context,
+        thesis_parser=providers,
+        market_data=pipeline,
+        portfolio_source=providers.portfolio,
+        evidence_source=providers.collect,
+        quant_author=None,
+        quant_sandbox=None,
+    )

@@ -13,28 +13,47 @@ from thesis_system.storage import Store
 def write_journal(directory: Path, ticket: Ticket, store: Store, evidence_ids: list[str]) -> None:
     thesis = store.get_record("thesis", ticket.thesis_id, Thesis)
     lines = [
-        "---", f"ticket_id: {ticket.id}", f"thesis_id: {thesis.id}",
-        f"outcome: {ticket.decision.outcome}", "placed: not_placed", "---",
-        "## Thesis and claims", thesis.raw_text,
+        "---",
+        f"ticket_id: {ticket.id}",
+        f"thesis_id: {thesis.id}",
+        f"outcome: {ticket.decision.outcome}",
+        "placed: not_placed",
+        "---",
+        "## Thesis and claims",
+        thesis.raw_text,
     ]
     for claim in thesis.claims:
         lines.append(f"- {claim.id} — {claim.statement}")
     lines.append("## Evidence (with sources)")
     for eid in sorted(evidence_ids):
         item = store.get_record("evidence", eid, ResearchEvidence)
-        lines.append(f"- {eid}: {item.statement} ({item.source_reference}, retrieved {item.retrieved_at.isoformat()})")
+        lines.append(
+            f"- {eid}: {item.statement} ({item.source_reference}, "
+            f"retrieved {item.retrieved_at.isoformat()})"
+        )
     lines.extend(["## Instrument comparison", f"Snapshot: {ticket.snapshot_id or 'unavailable'}"])
     for qid in ticket.quant_result_ids:
         result = store.get_record("quant_result", qid, QuantResult)
         lines.append(f"- {qid}: {result.status}. {result.blocking_reason or result.explanation}")
         lines.extend(f"  - {key}: {value}" for key, value in result.outputs.items())
     lines.append("## Critic objections and decision ledger")
-    for item in ticket.decision.objections:
-        lines.append(f"- [{item.severity}] {item.target}: {item.text} — {item.disposition}. {item.rationale}")
-    lines.extend(["## What would change my mind", ticket.decision.what_would_change_mind,
-                  "## Exit plan and invalidation conditions"])
+    for objection in ticket.decision.objections:
+        lines.append(
+            f"- [{objection.severity}] {objection.target}: {objection.text} — "
+            f"{objection.disposition}. {objection.rationale}"
+        )
+    lines.extend(
+        [
+            "## What would change my mind",
+            ticket.decision.what_would_change_mind,
+            "## Exit plan and invalidation conditions",
+        ]
+    )
     for claim in thesis.claims:
-        lines.extend(f"- {c.description} ({c.source}, {c.observe_by or 'date unspecified'})" for c in claim.invalidate_if)
+        lines.extend(
+            f"- {c.description} ({c.source}, {c.observe_by or 'date unspecified'})"
+            for c in claim.invalidate_if
+        )
     lines.extend(["## Review log", store.latest_approval(ticket.id) or "Awaiting review."])
     directory.mkdir(exist_ok=True, parents=True)
     with NamedTemporaryFile("w", dir=directory, delete=False, encoding="utf-8") as stream:
