@@ -1,0 +1,42 @@
+"""Hard risk limits. Human-written and fixed; only the orchestrator calls these (plan section 9)."""
+
+from thesis_system.config import ExecutionConfig, RiskLimits
+from thesis_system.domain.ticket import Structure
+from thesis_system.errors import ExecutionDisabledError, RiskLimitError
+
+
+def max_loss(
+    structure: Structure,
+    limits: RiskLimits,
+    *,
+    debit: float = 0.0,
+    share_notional: float = 0.0,
+    fees: float = 0.0,
+) -> float:
+    """Loss counted against the per-idea limit.
+
+    Long options and debit spreads count their full debit plus fees; shares count a fixed
+    fraction of notional plus fees.
+    """
+    if structure == "shares":
+        return share_notional * limits.share_loss_fraction + fees
+    return debit + fees
+
+
+def check_ticket_limits(
+    structure: Structure, loss: float, equity: float, limits: RiskLimits
+) -> None:
+    if structure not in limits.allowed_structures:
+        raise RiskLimitError(f"Structure {structure!r} is not allowed.")
+    if equity <= 0:
+        raise RiskLimitError("Account equity must be positive.")
+    cap = equity * limits.max_loss_pct_equity
+    if loss > cap:
+        raise RiskLimitError(f"Maximum loss {loss:,.2f} exceeds the per-idea cap {cap:,.2f}.")
+
+
+def require_execution_enabled(execution: ExecutionConfig) -> None:
+    if execution.kill_switch:
+        raise ExecutionDisabledError("Kill switch is engaged.")
+    if not execution.enabled:
+        raise ExecutionDisabledError("Execution is disabled (recommend-only mode).")

@@ -1,0 +1,28 @@
+import operator
+from dataclasses import dataclass
+from typing import Annotated, Literal, TypedDict
+
+from thesis_system.config import RiskConfig
+from thesis_system.storage import Store
+
+
+class RunState(TypedDict, total=False):
+    """Graph state holds IDs only; full records live in the store (plan section 3.4)."""
+
+    raw_thesis: str
+    thesis_id: str
+    market_snapshot_id: str
+    portfolio_snapshot_id: str
+    evidence_ids: Annotated[list[str], operator.add]
+    quant_result_ids: list[str]
+    objection_ids: list[str]
+    decision_id: str
+    ticket_id: str
+    approval: Literal["approved", "rejected"]
+    placed: Literal["execution_agent", "not_placed"]
+
+
+@dataclass(frozen=True)
+class RunContext:
+    store: Store
+    risk: RiskConfig

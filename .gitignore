@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+
+# Personal data lives in its own private repo (plan section 18.1)
+workspace/
+
+# Untested agent-written quant tools (plan section 7.3)
+quant_tools/scratch/
+
+.env
+.DS_Store

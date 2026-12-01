@@ -1,0 +1,139 @@
+"""Textual chat shell: submit a thesis, review the draft ticket, approve or reject."""
+
+import sqlite3
+from typing import Any, ClassVar
+
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.types import Command
+from textual import work
+from textual.app import App, ComposeResult
+from textual.binding import BindingType
+from textual.widgets import Footer, Header, Input, RichLog
+
+from thesis_system.config import Settings, load_risk_config
+from thesis_system.domain.ticket import DISCLAIMER, Ticket
+from thesis_system.graph.build import build_graph
+from thesis_system.graph.state import RunContext
+from thesis_system.ids import new_id
+from thesis_system.storage import Store
+from thesis_system.workspace import init_workspace, read_memory
+
+HELP = "Type a thesis to start a run. Commands: memory show, approve, reject. Ctrl+Q quits."
+
+
+def render_ticket(ticket: Ticket) -> str:
+    d = ticket.decision
+    lines = [
+        f"Ticket {ticket.id}  (thesis {ticket.thesis_id})",
+        f"Outcome: {d.outcome}",
+        f"Trade: {ticket.structure or 'none'} {ticket.ticker or ''}".rstrip(),
+        f"Max loss: {ticket.max_loss if ticket.max_loss is not None else 'n/a'}",
+        "Objections:",
+        *(
+            f"  [{o.severity}] {o.text} -> {o.disposition or 'no disposition'}"
+            for o in d.objections
+        ),
+        f"What would change my mind: {d.what_would_change_mind}",
+        ticket.disclaimer,
+    ]
+    return "\n".join(lines)
+
+
+class ThesisApp(App[None]):
+    TITLE = "Thesis System"
+    AUTO_FOCUS = "Input"
+    BINDINGS: ClassVar[list[BindingType]] = [("ctrl+q", "quit", "Quit")]
+
+    def __init__(self, settings: Settings) -> None:
+        super().__init__()
+        self.settings = settings
+        init_workspace(settings.workspace)
+        self.context = RunContext(
+            store=Store(settings.state_db),
+            risk=load_risk_config(settings.risk_config_path),
+        )
+        self._checkpoint_conn = sqlite3.connect(settings.checkpoint_db, check_same_thread=False)
+        self.graph = build_graph(SqliteSaver(self._checkpoint_conn))
+        self._pending_thread: str | None = None
+        self._busy = False
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        yield RichLog(wrap=True, markup=False)
+        yield Input(placeholder="Thesis or command")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        execution = self.context.risk.execution
+        mode = (
+            "execution enabled"
+            if execution.enabled and not execution.kill_switch
+            else ("recommend-only")
+        )
+        self._say(f"{DISCLAIMER}\nMode: {mode}. {HELP}")
+
+    def on_unmount(self) -> None:
+        self._checkpoint_conn.close()
+
+    def _say(self, text: str) -> None:
+        self.query_one(RichLog).write(text)
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        text = event.value.strip()
+        event.input.clear()
+        if not text:
+            return
+        self._say(f"> {text}")
+        if self._busy:
+            self._say("A run is in progress.")
+        elif text == "memory show":
+            self._say(read_memory(self.settings.workspace))
+        elif self._pending_thread is not None:
+            if text in ("approve", "reject"):
+                self._start(Command(resume=text), self._pending_thread)
+            else:
+                self._say("A ticket is awaiting review: type approve or reject.")
+        elif text in ("approve", "reject"):
+            self._say("No ticket is awaiting review.")
+        else:
+            self._start({"raw_thesis": text}, new_id("run"))
+
+    def _start(self, payload: Any, thread_id: str) -> None:
+        self._busy = True
+        self._run(payload, thread_id)
+
+    @work(thread=True)
+    def _run(self, payload: Any, thread_id: str) -> None:
+        try:
+            result = self.graph.invoke(
+                payload,
+                {"configurable": {"thread_id": thread_id}},
+                context=self.context,
+                durability="sync",
+            )
+        except Exception as e:
+            self.call_from_thread(self._finish, None, thread_id, f"Run failed: {e!r}")
+            return
+        self.call_from_thread(self._finish, result, thread_id, None)
+
+    def _finish(self, result: dict[str, Any] | None, thread_id: str, error: str | None) -> None:
+        self._busy = False
+        if error is not None or result is None:
+            self._pending_thread = None
+            self._say(error or "Run returned no result.")
+            return
+        if "__interrupt__" in result:
+            self._pending_thread = thread_id
+            ticket = self.context.store.get_ticket(result["ticket_id"])
+            self._say(render_ticket(ticket) if ticket else "Ticket missing.")
+            self._say("approve or reject?")
+        else:
+            self._pending_thread = None
+            self._say(
+                f"Run finished: {result.get('approval', 'n/a')}, "
+                f"placed: {result.get('placed', 'not_placed')}."
+            )
+
+
+def main() -> None:
+    ThesisApp(Settings.from_env()).run()
