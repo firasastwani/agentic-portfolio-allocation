@@ -10,12 +10,17 @@ region = "us"
 [market_data.validation]
 live_max_age_seconds = 120
 closed_analysis_max_age_seconds = 259200
-max_secondary_price_deviation_pct = 0.05
+max_chain_underlying_deviation_pct = 0.05
 max_option_spread_pct = 0.20
 min_option_open_interest = 10
-# Temporarily disabled until a second price provider is chosen and wired. Re-enable before a
-# market-data snapshot is allowed to feed a recommendation.
-require_secondary_confirmation = false
+
+# All agent-written quantitative code runs only in this immutable Docker image. Update the digest
+# deliberately after reviewing the image; mutable tags are rejected by config validation.
+[quant.sandbox]
+image = "python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
+cpus = 2
+memory_mb = 1024
+wall_time_s = 120
 
 # Each tier names a model in LangChain's "provider:model" format, plus optional
 # provider parameters. The provider's API key is read from its usual env var

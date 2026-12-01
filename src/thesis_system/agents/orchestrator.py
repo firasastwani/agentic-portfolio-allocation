@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
+from thesis_system.agents.thesis_parser import OfflineThesisParser, ThesisParse
+from thesis_system.domain.thesis import Claim, Thesis
 from thesis_system.domain.ticket import Decision, Ticket
 from thesis_system.graph.state import RunContext, RunState
 from thesis_system.ids import new_id
@@ -15,13 +17,54 @@ from thesis_system.risk import check_ticket_limits
 from thesis_system.storage import ApprovalDecision
 
 
-def parse_thesis(state: RunState, runtime: Runtime[RunContext]) -> RunState:
-    """Split the raw thesis into testable claims (section 5). Stub: no parser model yet."""
-    thesis_id = new_id("thesis")
-    runtime.context.store.audit(
-        "thesis_received", {"thesis_id": thesis_id, "raw_text": state["raw_thesis"]}
+def _materialize_thesis(raw_thesis: str, parsed: ThesisParse, model: str) -> Thesis:
+    """Assign host-owned IDs and normalize the bounded parser output."""
+    normalized_tickers = (ticker.strip().upper() for ticker in parsed.tickers if ticker.strip())
+    tickers = list(dict.fromkeys(normalized_tickers))
+    claims = [
+        Claim(
+            id=new_id("claim"),
+            statement=claim.statement,
+            kind=claim.kind,
+            horizon=claim.horizon,
+            confirm_if=claim.confirm_if,
+            invalidate_if=claim.invalidate_if,
+            user_confidence=claim.user_confidence,
+        )
+        for claim in parsed.claims
+    ]
+    return Thesis(
+        id=new_id("thesis"),
+        raw_text=raw_thesis,
+        tickers=tickers,
+        direction=parsed.direction,  # validated by Thesis after structured parsing
+        horizon=parsed.horizon,
+        claims=claims,
+        stated_instrument=parsed.stated_instrument,
+        clarification_questions=parsed.clarification_questions,
+        parser_model=model,
+        parser_prompt_version="orchestrator.parse_thesis.v1",
     )
-    return {"thesis_id": thesis_id}
+
+
+def parse_thesis(state: RunState, runtime: Runtime[RunContext]) -> RunState:
+    """Parse and persist the only thesis record downstream nodes may consume."""
+    parser = runtime.context.thesis_parser or OfflineThesisParser()
+    parsed = parser.parse(state["raw_thesis"])
+    thesis = _materialize_thesis(state["raw_thesis"], parsed, parser.model_name)
+    runtime.context.store.put_record("thesis", thesis.id, thesis)
+    runtime.context.store.audit(
+        "thesis_parsed",
+        {
+            "thesis_id": thesis.id,
+            "parser_model": thesis.parser_model,
+            "parser_prompt_version": thesis.parser_prompt_version,
+            "ticker_count": len(thesis.tickers),
+            "claim_count": len(thesis.claims),
+            "clarification_count": len(thesis.clarification_questions),
+        },
+    )
+    return {"thesis_id": thesis.id}
 
 
 def assemble_ticket(state: RunState, runtime: Runtime[RunContext]) -> RunState:

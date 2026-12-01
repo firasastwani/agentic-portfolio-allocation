@@ -11,11 +11,21 @@ from textual.app import App, ComposeResult
 from textual.binding import BindingType
 from textual.widgets import Footer, Header, Input, RichLog
 
+from thesis_system.agents.thesis_parser import LangChainThesisParser
+from thesis_system.brokers.webull import WebullCredentials, api_client, data_client
 from thesis_system.config import Settings, load_app_config, load_risk_config
 from thesis_system.domain.ticket import DISCLAIMER, Ticket
 from thesis_system.graph.build import build_graph
 from thesis_system.graph.state import RunContext
 from thesis_system.ids import new_id
+from thesis_system.market_data import (
+    HistoricalCache,
+    MarketDataPipeline,
+    SnapshotArchive,
+    UsEquityMarketCalendar,
+    WebullMarketData,
+)
+from thesis_system.market_data.validation import MarketDataValidator
 from thesis_system.storage import Store
 from thesis_system.workspace import init_workspace, read_memory
 
@@ -45,13 +55,33 @@ class ThesisApp(App[None]):
     AUTO_FOCUS = "Input"
     BINDINGS: ClassVar[list[BindingType]] = [("ctrl+q", "quit", "Quit")]
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, configure_market_data: bool = True) -> None:
         super().__init__()
         self.settings = settings
         init_workspace(settings.workspace)
+        app_config = load_app_config(settings.app_config_path)
+        market_data = None
+        if configure_market_data:
+            primary_market_data = WebullMarketData(
+                data_client(
+                    api_client(WebullCredentials.from_env(), app_config.webull, settings.workspace)
+                ),
+                HistoricalCache(settings.workspace),
+                SnapshotArchive(settings.workspace),
+            )
+            market_data = MarketDataPipeline(
+                primary_market_data,
+                MarketDataValidator(app_config.market_data.validation),
+                SnapshotArchive(settings.workspace),
+                UsEquityMarketCalendar(),
+            )
         self.context = RunContext(
             store=Store(settings.state_db),
             risk=load_risk_config(settings.risk_config_path),
+            market_data=market_data,
+            thesis_parser=(
+                LangChainThesisParser(app_config.models) if configure_market_data else None
+            ),
         )
         self._checkpoint_conn = sqlite3.connect(settings.checkpoint_db, check_same_thread=False)
         self.graph = build_graph(SqliteSaver(self._checkpoint_conn))

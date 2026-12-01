@@ -2,7 +2,9 @@ import operator
 from dataclasses import dataclass
 from typing import Annotated, Literal, TypedDict
 
+from thesis_system.agents.thesis_parser import ThesisParser
 from thesis_system.config import RiskConfig
+from thesis_system.market_data.pipeline import MarketDataPipeline
 from thesis_system.storage import Store
 
 
@@ -26,3 +28,5 @@ class RunState(TypedDict, total=False):
 class RunContext:
     store: Store
     risk: RiskConfig
+    market_data: MarketDataPipeline | None = None
+    thesis_parser: ThesisParser | None = None

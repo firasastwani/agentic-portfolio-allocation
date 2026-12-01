@@ -32,13 +32,20 @@ def _snapshot(
     )
 
 
-def _option(*, bid: float = 5, ask: float = 5.2, open_interest: int | None = 100) -> OptionQuote:
+def _option(
+    *,
+    bid: float = 5,
+    ask: float = 5.2,
+    open_interest: int | None = 100,
+    underlying_price: float | None = None,
+) -> OptionQuote:
     return OptionQuote(
         contract_symbol="SNEX271217C00100000",
         underlying_symbol="SNEX",
         expiry="2027-12-17",
         strike=100,
         right="call",
+        underlying_price=underlying_price,
         bid=bid,
         ask=ask,
         open_interest=open_interest,
@@ -52,7 +59,6 @@ def test_stale_underlying_blocks_pricing_during_market_hours() -> None:
 
     report = validator.validate(
         snapshot,
-        secondary_quote=_quote(as_of=NOW - timedelta(seconds=61)),
         now=NOW,
         market_is_open=True,
         purpose="pricing",
@@ -70,7 +76,6 @@ def test_thin_option_is_excluded_without_blocking_the_valid_underlying() -> None
 
     report = validator.validate(
         snapshot,
-        secondary_quote=_quote(),
         now=NOW,
         market_is_open=True,
         purpose="pricing",
@@ -84,29 +89,11 @@ def test_thin_option_is_excluded_without_blocking_the_valid_underlying() -> None
     }
 
 
-def test_second_source_price_mismatch_blocks_snapshot() -> None:
-    validator = MarketDataValidator(
-        MarketDataValidationConfig(max_secondary_price_deviation_pct=0.01)
-    )
-
-    report = validator.validate(
-        _snapshot(),
-        secondary_quote=_quote(bid=110, ask=111),
-        now=NOW,
-        market_is_open=True,
-        purpose="pricing",
-    )
-
-    assert report.usable_for_pricing is False
-    assert {issue.code for issue in report.snapshot_issues} == {"secondary_price_mismatch"}
-
-
 def test_market_closed_data_cannot_be_used_for_current_pricing() -> None:
     validator = MarketDataValidator(MarketDataValidationConfig())
 
     report = validator.validate(
         _snapshot(),
-        secondary_quote=_quote(),
         now=NOW,
         market_is_open=False,
         purpose="pricing",
@@ -114,3 +101,34 @@ def test_market_closed_data_cannot_be_used_for_current_pricing() -> None:
 
     assert report.usable_for_pricing is False
     assert {issue.code for issue in report.snapshot_issues} == {"market_closed_for_pricing"}
+
+
+def test_contract_with_stale_underlying_reference_is_excluded() -> None:
+    validator = MarketDataValidator(
+        MarketDataValidationConfig(max_chain_underlying_deviation_pct=0.01)
+    )
+
+    report = validator.validate(
+        _snapshot(option=_option(underlying_price=110)),
+        now=NOW,
+        market_is_open=True,
+        purpose="pricing",
+    )
+
+    assert report.usable_for_pricing is True
+    assert report.usable_contract_symbols == []
+    assert {issue.code for issue in report.contracts[0].issues} == {"option_underlying_mismatch"}
+
+
+def test_crossed_contract_is_preserved_then_rejected_by_validation() -> None:
+    validator = MarketDataValidator(MarketDataValidationConfig())
+
+    report = validator.validate(
+        _snapshot(option=_option(bid=5.2, ask=5)),
+        now=NOW,
+        market_is_open=True,
+        purpose="pricing",
+    )
+
+    assert report.usable_contract_symbols == []
+    assert {issue.code for issue in report.contracts[0].issues} == {"option_locked_or_crossed"}

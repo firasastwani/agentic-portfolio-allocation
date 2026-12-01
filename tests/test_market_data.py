@@ -162,9 +162,38 @@ class _OptionMarketData:
         )
 
 
+class _Instrument:
+    def __init__(self) -> None:
+        self.pagination_keys: list[str | None] = []
+
+    def list_option_contracts(
+        self, *_: Any, pagination_key: str | None = None, **__: Any
+    ) -> _Response:
+        self.pagination_keys.append(pagination_key)
+        if pagination_key is None:
+            return _Response(
+                {
+                    "data": [
+                        {"symbol": "SNEX271217C00100000"},
+                        {"symbol": "OTHER271217C00100000"},
+                    ],
+                    "pagination_key": "page-2",
+                }
+            )
+        return _Response(
+            {
+                "data": [
+                    {"option_symbol": "SNEX271217P00090000"},
+                    {"symbol": "SNEX271217C00100000"},
+                ]
+            }
+        )
+
+
 class _Client:
     market_data = _MarketData()
     option_market_data = _OptionMarketData()
+    instrument = _Instrument()
 
 
 def test_webull_snapshot_is_normalized_and_archived(tmp_path: Any) -> None:
@@ -176,3 +205,13 @@ def test_webull_snapshot_is_normalized_and_archived(tmp_path: Any) -> None:
     assert snapshot.option_chain[0].strike == 100
     assert snapshot.option_chain[0].implied_volatility == 0.42
     assert (tmp_path / "snapshots" / "market" / f"{snapshot.id}.json").exists()
+
+
+def test_option_contract_discovery_pages_and_excludes_other_underlyings(tmp_path: Any) -> None:
+    client = _Client()
+    market_data = WebullMarketData(client, HistoricalCache(tmp_path), SnapshotArchive(tmp_path))
+
+    symbols = market_data.discover_option_symbols("SNEX")
+
+    assert symbols == ["SNEX271217C00100000", "SNEX271217P00090000"]
+    assert client.instrument.pagination_keys == [None, "page-2"]

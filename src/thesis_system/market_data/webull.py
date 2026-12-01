@@ -133,6 +133,47 @@ class WebullMarketData:
         self._snapshots.save(snapshot)
         return snapshot
 
+    def fetch_full_option_chain(self, ticker: str) -> MarketSnapshot:
+        """Discover every listed OCC contract, then fetch its current quote in batches of 20."""
+        return self.fetch_snapshot(ticker, self.discover_option_symbols(ticker))
+
+    def discover_option_symbols(self, ticker: str) -> list[str]:
+        """Page through Webull's listed contracts and return only this underlying's OCC symbols.
+
+        Contract discovery is intentionally separate from snapshots: the contract endpoint supplies
+        instrument metadata, while snapshot requests supply the live bid/ask and Greeks.  A broken
+        pagination response fails closed rather than silently presenting a partial chain.
+        """
+        symbols: list[str] = []
+        seen_symbols: set[str] = set()
+        seen_pages: set[str] = set()
+        pagination_key: str | None = None
+        while True:
+            payload = _response_json(
+                self._client.instrument.list_option_contracts(
+                    category="US_OPTION",
+                    underlying_symbols=ticker,
+                    status="LISTING",
+                    pagination_key=pagination_key,
+                )
+            )
+            for record in _records(payload):
+                symbol = str(record.get("symbol") or record.get("option_symbol") or "")
+                try:
+                    _occ_contract(symbol, ticker)
+                except MarketDataError:
+                    continue
+                if symbol not in seen_symbols:
+                    seen_symbols.add(symbol)
+                    symbols.append(symbol)
+            next_key = _pagination_key(payload)
+            if next_key is None:
+                return symbols
+            if next_key in seen_pages:
+                raise MarketDataError("Webull option-contract pagination repeated a page key")
+            seen_pages.add(next_key)
+            pagination_key = next_key
+
     def _fetch_option_quotes(
         self, ticker: str, symbols: Sequence[str], retrieved_at: datetime
     ) -> list[OptionQuote]:
@@ -154,6 +195,9 @@ class WebullMarketData:
                         expiry=expiry,
                         strike=strike,
                         right=right,
+                        underlying_price=_number(
+                            record, "underlying_price", "underlying_last", required=False
+                        ),
                         bid=_number(record, "bid"),
                         ask=_number(record, "ask"),
                         last=_number(record, "price", "last", required=False),
@@ -215,3 +259,14 @@ class WebullMarketData:
 def _batches(items: Sequence[str], size: int) -> Iterable[Sequence[str]]:
     for index in range(0, len(items), size):
         yield items[index : index + size]
+
+
+def _pagination_key(payload: Any) -> str | None:
+    """Extract the opaque continuation key from Webull's v2 contract-list envelope."""
+    if not isinstance(payload, dict):
+        return None
+    for key in ("pagination_key", "next_pagination_key"):
+        value = payload.get(key)
+        if value not in (None, ""):
+            return str(value)
+    return None

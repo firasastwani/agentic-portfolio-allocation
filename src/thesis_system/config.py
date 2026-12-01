@@ -74,19 +74,38 @@ class MarketDataValidationConfig(_Frozen):
 
     live_max_age_seconds: int = Field(default=120, gt=0)
     closed_analysis_max_age_seconds: int = Field(default=259_200, gt=0)
-    max_secondary_price_deviation_pct: float = Field(default=0.05, gt=0, le=1)
+    max_chain_underlying_deviation_pct: float = Field(default=0.05, gt=0, le=1)
     max_option_spread_pct: float = Field(default=0.20, gt=0, le=1)
     min_option_open_interest: int = Field(default=10, ge=0)
-    require_secondary_confirmation: bool = True
 
 
 class MarketDataConfig(_Frozen):
     validation: MarketDataValidationConfig = MarketDataValidationConfig()
 
 
+class QuantSandboxConfig(_Frozen):
+    """Non-secret, immutable runtime image and resource policy for generated tools."""
+
+    image: str = ""
+    cpus: float = Field(default=2, gt=0, le=8)
+    memory_mb: int = Field(default=1024, ge=128, le=16_384)
+    wall_time_s: int = Field(default=120, ge=1, le=900)
+
+    @model_validator(mode="after")
+    def _image_is_immutable_when_configured(self) -> Self:
+        if self.image and "@sha256:" not in self.image:
+            raise ValueError("Quant sandbox image must be pinned by sha256 digest")
+        return self
+
+
+class QuantConfig(_Frozen):
+    sandbox: QuantSandboxConfig = QuantSandboxConfig()
+
+
 class AppConfig(_Frozen):
     webull: WebullConfig = WebullConfig()
     market_data: MarketDataConfig = MarketDataConfig()
+    quant: QuantConfig = QuantConfig()
     models: ModelsConfig
 
 

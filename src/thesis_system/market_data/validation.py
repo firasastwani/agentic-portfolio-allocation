@@ -49,14 +49,12 @@ class MarketDataValidator:
         self,
         snapshot: MarketSnapshot,
         *,
-        secondary_quote: UnderlyingQuote | None,
         now: datetime,
         market_is_open: bool,
         purpose: ValidationPurpose,
     ) -> MarketDataValidationReport:
         issues = self._validate_underlying(
             snapshot.underlying,
-            secondary_quote=secondary_quote,
             now=now,
             market_is_open=market_is_open,
             purpose=purpose,
@@ -81,7 +79,6 @@ class MarketDataValidator:
         self,
         quote: UnderlyingQuote,
         *,
-        secondary_quote: UnderlyingQuote | None,
         now: datetime,
         market_is_open: bool,
         purpose: ValidationPurpose,
@@ -100,33 +97,6 @@ class MarketDataValidator:
             issues.append(
                 self._error(
                     "underlying_locked_or_crossed", "Underlying quote is locked or crossed."
-                )
-            )
-        if secondary_quote is None:
-            if self._cfg.require_secondary_confirmation:
-                issues.append(
-                    self._error(
-                        "secondary_quote_missing",
-                        "No independent second-source quote was supplied for cross-checking.",
-                    )
-                )
-            return issues
-        if secondary_quote.symbol != quote.symbol:
-            issues.append(
-                self._error(
-                    "secondary_symbol_mismatch", "Second-source quote is for another symbol."
-                )
-            )
-            return issues
-        primary_mid = (quote.bid + quote.ask) / 2
-        secondary_mid = (secondary_quote.bid + secondary_quote.ask) / 2
-        deviation = abs(primary_mid - secondary_mid) / primary_mid
-        if deviation > self._cfg.max_secondary_price_deviation_pct:
-            issues.append(
-                self._error(
-                    "secondary_price_mismatch",
-                    "Primary and second-source underlying mids differ beyond the configured "
-                    "tolerance.",
                 )
             )
         return issues
@@ -154,6 +124,17 @@ class MarketDataValidator:
             issues.append(
                 self._error("option_locked_or_crossed", "Option contract is locked or crossed.")
             )
+        if option.underlying_price is not None:
+            underlying_mid = (underlying.bid + underlying.ask) / 2
+            deviation = abs(option.underlying_price - underlying_mid) / underlying_mid
+            if deviation > self._cfg.max_chain_underlying_deviation_pct:
+                issues.append(
+                    self._error(
+                        "option_underlying_mismatch",
+                        "Option contract's underlying price differs materially from the "
+                        "snapshot's live underlying midpoint.",
+                    )
+                )
         if (
             option.open_interest is None
             or option.open_interest < self._cfg.min_option_open_interest

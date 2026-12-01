@@ -1,0 +1,16 @@
+{
+  "id": "snapshot_stale_chain",
+  "ticker": "SNEX",
+  "underlying": {
+    "symbol": "SNEX",
+    "bid": 100.0,
+    "ask": 101.0,
+    "provenance": {
+      "source": "webull",
+      "retrieved_at": "2026-11-30T15:00:00Z",
+      "as_of": "2026-11-30T14:50:00Z",
+      "freshness": "live"
+    }
+  },
+  "option_chain": []
+}

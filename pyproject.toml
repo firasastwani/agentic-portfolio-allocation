@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "duckdb>=1.4.4",
+    "exchange-calendars>=4.13",
     "langchain>=1.5.2",
     "langchain-openai>=1.8.5",
     "langgraph>=1.2.24",
@@ -41,7 +42,7 @@ plugins = ["pydantic.mypy"]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["webull.*"]
+module = ["webull.*", "exchange_calendars"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

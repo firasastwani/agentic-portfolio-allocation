@@ -6,6 +6,7 @@ from thesis_system.domain.market import (
     OptionQuote,
     UnderlyingQuote,
 )
+from thesis_system.domain.quant import QuantResult
 from thesis_system.domain.thesis import Claim, Condition, Thesis
 from thesis_system.domain.ticket import DISCLAIMER, Decision, Objection, Structure, Ticket
 
@@ -19,6 +20,7 @@ __all__ = [
     "MarketSnapshot",
     "Objection",
     "OptionQuote",
+    "QuantResult",
     "ResearchEvidence",
     "Structure",
     "Thesis",

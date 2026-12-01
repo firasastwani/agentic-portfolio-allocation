@@ -5,7 +5,13 @@ import pytest
 
 from tests.conftest import REPO_ROOT
 from thesis_system.brokers.webull import WebullCredentials
-from thesis_system.config import AgentName, ModelsConfig, ModelSpec, load_app_config
+from thesis_system.config import (
+    AgentName,
+    ModelsConfig,
+    ModelSpec,
+    QuantSandboxConfig,
+    load_app_config,
+)
 from thesis_system.errors import ConfigError
 from thesis_system.models import chat_model, model_spec
 
@@ -16,6 +22,7 @@ APP_CONFIG = REPO_ROOT / "config" / "app.toml"
 def test_shipped_app_config_loads() -> None:
     cfg = load_app_config(APP_CONFIG)
     assert cfg.webull.region == "us"
+    assert "@sha256:" in cfg.quant.sandbox.image
     assert set(cfg.models.agents) == set(get_args(AgentName))
 
 
@@ -52,6 +59,11 @@ def test_unset_model_fails_with_clear_error() -> None:
     cfg = ModelsConfig(tiers={"strong": ModelSpec()}, agents=ALL_AGENTS)
     with pytest.raises(ConfigError, match="No model set"):
         model_spec("critic", cfg)
+
+
+def test_mutable_quant_sandbox_image_is_rejected() -> None:
+    with pytest.raises(ValueError, match="sha256"):
+        QuantSandboxConfig(image="python:3.13-slim")
 
 
 def test_webull_credentials_required_and_masked(monkeypatch: pytest.MonkeyPatch) -> None:

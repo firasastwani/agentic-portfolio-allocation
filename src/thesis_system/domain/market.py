@@ -1,7 +1,7 @@
 """Validated market-data records shared between agents.
 
-These models represent usable data only. The market-data adapter is responsible for retaining
-raw provider payloads and turning rejected data into validation failures rather than snapshots.
+These models represent normalized provider records. The deterministic validation gate decides
+whether each record is usable and preserves rejection reasons alongside the snapshot.
 """
 
 from datetime import date, datetime
@@ -45,13 +45,6 @@ class UnderlyingQuote(BaseModel):
     last: float | None = Field(default=None, ge=0)
     provenance: DataProvenance
 
-    @model_validator(mode="after")
-    def _bid_does_not_exceed_ask(self) -> "UnderlyingQuote":
-        if self.bid > self.ask:
-            raise ValueError("quote bid cannot exceed ask")
-        return self
-
-
 class OptionQuote(BaseModel):
     """One normalized contract quote from an option chain."""
 
@@ -60,6 +53,7 @@ class OptionQuote(BaseModel):
     expiry: date
     strike: float = Field(gt=0)
     right: OptionRight
+    underlying_price: float | None = Field(default=None, ge=0)
     bid: float = Field(ge=0)
     ask: float = Field(ge=0)
     last: float | None = Field(default=None, ge=0)
@@ -71,13 +65,6 @@ class OptionQuote(BaseModel):
     theta: float | None = None
     vega: float | None = None
     provenance: DataProvenance
-
-    @model_validator(mode="after")
-    def _bid_does_not_exceed_ask(self) -> "OptionQuote":
-        if self.bid > self.ask:
-            raise ValueError("option bid cannot exceed ask")
-        return self
-
 
 class MarketSnapshot(BaseModel):
     """The validated, immutable-in-practice input to a single analytical run."""

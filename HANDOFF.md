@@ -10,6 +10,7 @@ never guarantees returns or autonomously places a trade.
 Read these first:
 
 1. [`plan.md`](plan.md) is the complete product and safety design. It is the source of truth when
+
    implementation questions arise.
 2. [`prompts.md`](prompts.md) contains versioned LLM-role templates and boundaries.
 3. This file records the implemented state and the recommended next work.
@@ -17,34 +18,34 @@ Read these first:
 ## Non-negotiable design decisions
 
 - LangGraph is a deterministic orchestration layer. The graph—not an LLM prompt—defines the node
-  order, parallelism, human gate, and execution path.
+order, parallelism, human gate, and execution path.
 - Prompts provide role, evidence, freshness, and output rules. They do **not** repeat graph routing
-  or tool inventories. Actual tool schemas are bound by host code at invocation time.
+or tool inventories. Actual tool schemas are bound by host code at invocation time.
 - Current market facts must come from a timestamped source retrieved during the run; model training
-  knowledge is never evidence for prices, corporate status, earnings, macro conditions, news, or
-  holdings.
+knowledge is never evidence for prices, corporate status, earnings, macro conditions, news, or
+holdings.
 - Risk limits, market-data validation, approvals, order placement, audit writes, and execution
-  controls remain human-written code. No model output can override them.
+controls remain human-written code. No model output can override them.
 - Execution stays disabled. Approval is persisted in SQLite and bound to ticket content, never
-  inferred from LangGraph state or an interrupt resume.
+inferred from LangGraph state or an interrupt resume.
 - Quantitative formulas are not hand-written. The quant agent creates and gates every saved quant
-  tool. Human-written code provides only the registry, gate, sandbox, and related infrastructure.
+tool. Human-written code provides only the registry, gate, sandbox, and related infrastructure.
 
 ## What is complete
 
 ### Application foundation
 
 - Python/uv project with pytest, Ruff, mypy, LangGraph/LangChain, SQLite store, Textual shell,
-  hard-risk configuration, and graph skeleton.
+hard-risk configuration, and graph skeleton.
 - Per-agent OpenAI model tiers are configured in [`config/app.toml`](config/app.toml). Model use is
-  still not wired into the agent nodes.
+still not wired into the agent nodes.
 - The graph shape is in [`src/thesis_system/graph/build.py`](src/thesis_system/graph/build.py):
-  parse → parallel read-only nodes → quant → critic → decision → ticket → human gate → execution.
+parse → parallel read-only nodes → quant → critic → decision → ticket → human gate → execution.
 
 ### Prompt architecture
 
 - [`prompts.md`](prompts.md) contains shared freshness/provenance rules and role prompts for all
-  agents.
+agents.
 - The quant prompt supports two modes:
   - normal analysis: selected metadata/contracts and structured tool results only;
   - tool construction/repair: bounded source for explicitly selected, direct dependencies.
@@ -52,69 +53,104 @@ Read these first:
 ### Market-data foundation
 
 - The official Webull SDK adapter lives in
-  [`src/thesis_system/market_data/webull.py`](src/thesis_system/market_data/webull.py).
+[`src/thesis_system/market_data/webull.py`](src/thesis_system/market_data/webull.py).
+- It now discovers all listed OCC contracts through Webull's paginated instrument endpoint,
+rejects contracts for another underlying, de-duplicates symbols, and snapshots them in the
+provider's 20-contract batches.
 - Real account access was smoke-tested read-only:
   - live stock snapshot works;
   - historical daily bars work;
   - option contract discovery works;
   - live option snapshots contain `imp_vol`, delta, gamma, theta, and vega.
 - Normalized types and provenance are in
-  [`src/thesis_system/domain/market.py`](src/thesis_system/domain/market.py).
+[`src/thesis_system/domain/market.py`](src/thesis_system/domain/market.py).
 - Historical requests are cache-first via DuckDB plus Parquet export in
-  [`src/thesis_system/market_data/cache.py`](src/thesis_system/market_data/cache.py). Partial
-  coverage is handled: if 2025 is cached and 2024–2025 is requested, only the uncovered 2024 range
-  is fetched.
+[`src/thesis_system/market_data/cache.py`](src/thesis_system/market_data/cache.py). Partial
+coverage is handled: if 2025 is cached and 2024–2025 is requested, only the uncovered 2024 range
+is fetched.
 - Live snapshots are immutable JSON archives in `workspace/snapshots/market/` via
-  [`src/thesis_system/market_data/snapshots.py`](src/thesis_system/market_data/snapshots.py).
+[`src/thesis_system/market_data/snapshots.py`](src/thesis_system/market_data/snapshots.py).
 - The deterministic validation gate is in
-  [`src/thesis_system/market_data/validation.py`](src/thesis_system/market_data/validation.py).
-  It detects stale pricing data, locked/crossed or zero bids, low/missing OI, excessive option
-  spreads, and second-source mismatch.
+[`src/thesis_system/market_data/validation.py`](src/thesis_system/market_data/validation.py).
+It detects stale pricing data, locked/crossed or zero bids, low/missing OI, excessive option
+spreads, invalid timestamps, and option rows whose reported underlying price materially differs
+from the primary snapshot's live midpoint.
+- Crossed or locked quotes are normalized and archived first, then deterministically rejected by
+  validation so their reason is retained in the companion report rather than lost at model parsing.
+- [`src/thesis_system/market_data/pipeline.py`](src/thesis_system/market_data/pipeline.py) now
+composes full-chain collection, session-aware validation, and immutable persistence. Every run
+writes a companion
+`*.validation.json` report containing snapshot issues and per-contract rejection reasons.
+- US regular-session detection is in
+[`src/thesis_system/market_data/session.py`](src/thesis_system/market_data/session.py), backed
+by the XNYS exchange calendar. It handles holidays, daylight-saving transitions, and early
+closes, and returns explicit UTC session bounds for validation callers.
 - At the last live check, market-closed AAPL data passed *analysis* validation with the expected
-  `market_closed` warning. Eighteen of twenty sampled options passed; stale/locked contracts were
-  excluded. Market-closed data correctly fails *pricing* validation.
+`market_closed` warning. Eighteen of twenty sampled options passed; stale/locked contracts were
+excluded. Market-closed data correctly fails *pricing* validation.
 
 Important current market-data limitations:
 
-- The graph's `market_data` node is still a stub. The adapter and validator are not yet wired into
-  a LangGraph run.
-- The adapter accepts an explicit option-symbol list. Full-chain discovery, liquidity filtering,
-  and candidate selection are still needed.
-- The second price source is undecided. `require_secondary_confirmation = false` is a temporary
-  setting in [`config/app.toml`](config/app.toml). Re-enable it before data can feed a live
-  recommendation.
-- Market-hours/calendar detection is not yet implemented. The validator takes `market_is_open` as
-  an explicit input.
+- The graph's `market_data` node now constructs a full primary-source collection through the
+  TUI's configured pipeline, persists the normalized snapshot and validation report in SQLite,
+  audits it, and blocks downstream work on snapshot-level validation errors. Until the structured
+  thesis parser is implemented, it accepts exactly one unambiguous uppercase ticker from the raw
+  thesis and fails closed otherwise.
+- Liquidity filtering and candidate selection are still needed after full-chain discovery.
 
 ### Quant-library infrastructure
 
 - Library tiers exist at `quant_tools/library/general/` and
-  `quant_tools/library/specialized/`; generated candidates use the gitignored
-  `quant_tools/scratch/` area.
+`quant_tools/library/specialized/`; generated candidates use the gitignored
+`quant_tools/scratch/` area.
 - [`src/thesis_system/quant/registry.py`](src/thesis_system/quant/registry.py) reads TOML metadata
-  from a saved tool's module docstring without importing the module. It computes a content hash,
-  searches metadata, and can regenerate [`quant_tools/INDEX.md`](quant_tools/INDEX.md).
+from a saved tool's module docstring without importing the module. It computes a content hash,
+searches metadata, and can regenerate [`quant_tools/INDEX.md`](quant_tools/INDEX.md).
 - The registry emits a minimal `ToolContextPacket` for normal analysis. It never provides an entire
-  library or tool source by default.
+library or tool source by default.
 - For authoring/repair, `build_context_packet()` supplies source for up to three explicitly selected
-  dependencies (24,000 total characters), checks their content hashes, rejects demoted tools, and
-  confines paths to the declared suite. The sandbox must mount those selected dependencies read-only.
+dependencies (24,000 total characters), checks their content hashes, rejects demoted tools, and
+confines paths to the declared suite. The sandbox must mount those selected dependencies read-only.
 - General tools are a validated starting point, not a cap on specialized analysis. A specialized
-  tool may add the full problem-specific methodology required by the current case.
+tool may add the full problem-specific methodology required by the current case.
 - `plan_specialization()` searches for a general foundation. If none matches, it returns
-  `specialize_then_generalize`: build, gate, and use the specialized tool for the immediate
-  request, mark it `pending_generalization`, then develop the reusable foundation afterward.
+`specialize_then_generalize`: build, gate, and use the specialized tool for the immediate
+request, mark it `pending_generalization`, then develop the reusable foundation afterward.
 - [`src/thesis_system/quant/generalization.py`](src/thesis_system/quant/generalization.py) provides
-  a durable SQLite-backed follow-up task (`generalization_task`) and audit event. The future quant
-  coordinator must call `enqueue_after_use()` only after persisting the first specialized result.
+a durable SQLite-backed follow-up task (`generalization_task`) and audit event. The future quant
+coordinator must call `enqueue_after_use()` only after persisting the first specialized result.
 
 Important current quant limitations:
 
 - [`src/thesis_system/agents/quant.py`](src/thesis_system/agents/quant.py) is still a stub.
-- The Docker sandbox runner and testing gate are deliberately still `NotImplemented` in
-  [`sandbox.py`](src/thesis_system/quant/sandbox.py) and [`gate.py`](src/thesis_system/quant/gate.py).
+- The Docker sandbox runner in [`sandbox.py`](src/thesis_system/quant/sandbox.py) is implemented:
+  it requires a digest-pinned image and starts non-root, network-disabled, capability-dropped,
+  read-only containers with only individually mounted read-only inputs, bounded tmpfs scratch,
+  CPU/memory/PID/wall-time limits, and a bounded JSON-object output contract. It fails closed if
+  Docker is unavailable.
+- The reviewed digest-pinned sandbox image and resource policy now live in
+  [`config/app.toml`](config/app.toml) under `[quant.sandbox]`; config loading rejects mutable
+  tags before generated code can be run.
+- The mandatory gate in [`gate.py`](src/thesis_system/quant/gate.py) now statically rejects
+  unsafe imports and dynamic/I/O capabilities, requires JSON reference cases, executes a
+  candidate's sandboxed evidence suite twice, validates the complete reference/property/external/
+  canonical/mutation-and-coverage report, and fails closed on missing, invalid, or
+  non-deterministic evidence. The first agent-authored tool suites and curated reference cases
+  are still needed before any tool can pass and be saved.
+- [`promotion.py`](src/thesis_system/quant/promotion.py) is the only save path from scratch to the
+  library: it requires a passing gate result bound to the exact candidate, enforces initial and
+  replacement canonical rules, atomically updates the correct tier, regenerates the index, leaves
+  the scratch source intact, and emits append-only promotion/replacement audit events.
+- [`agents/quant.py`](src/thesis_system/agents/quant.py) now performs the mandatory registry
+  search and persists a typed `QuantResult` with searched tool IDs, selected hashes, and snapshot
+  provenance. With the intentionally empty library it returns a fail-closed blocked result; it
+  does not let an LLM calculate or invent quantitative values.
+- [`quant/runtime.py`](src/thesis_system/quant/runtime.py) now hash-verifies a registry entry and
+  dispatches its `run(payload)` contract through the configured Docker sandbox; the generated
+  module is never imported on the host. The coordinator still needs wiring from typed snapshots to
+  this executor once the first gate-passing tool exists.
 - There are no saved quantitative tools yet, by design. Do not add human-written Black–Scholes,
-  Greeks, volatility, sizing, or payoff implementations.
+Greeks, volatility, sizing, or payoff implementations.
 - There is no background generalization worker yet; only the durable queue and protocol exist.
 
 ## Recommended implementation order
@@ -124,31 +160,22 @@ Important current quant limitations:
 This is the immediate next task. Do not feed market data to quant or LLM reasoning before this is
 done.
 
-1. Implement US market-calendar/session detection and pass `market_is_open` plus request purpose
-   (`analysis` or `pricing`) to the validation gate.
-2. Build full option-chain discovery from Webull contracts, batch live option snapshots in groups
-   of 20, then apply deterministic liquidity filters before passing candidates downstream.
-3. Create a provider-neutral second-price-source interface. Select and add the actual free source,
-   then set `require_secondary_confirmation = true`.
-4. Persist a validation report and rejected-contract reasons with every market snapshot.
-5. Replace the stub market-data graph node with this adapter → validation → persistence pipeline.
-6. Add frozen fixtures for stale chains, underlying/chain disagreement, crossed markets, and thin
-   chains. A stale or inconsistent pricing snapshot must halt the run with an explanation.
+1. Structured thesis parsing now uses the orchestrator's configured LLM with a typed output. The
+   host assigns record IDs, persists the parse (including clarification questions), validates
+   ticker syntax, and supplies the stored parsed universe—not raw text—to market collection. The
+   current market collector still supports exactly one ticker, so multi-ticker parses fail closed.
 
 ### 2. Build the quant execution infrastructure
 
-1. Implement the Docker sandbox: no network, no credentials, non-root, read-only root and inputs,
-   controlled scratch output, resource limits, and schema-validated JSON output.
-2. Implement the mandatory gate: reference cases, property tests, external cross-check hooks,
-   canonical agreement, mutation/coverage, determinism, static allowlist checks, and provenance.
-3. Implement the save/promote operation: scratch candidate → gate → correct tier → generated index
-   → `unreviewed` status → canonical replacement audit.
-4. Implement the quant coordinator node: registry search → small context packet → structured tool
-   invocation; for construction use bounded selected dependency source; persist tool-run results.
-5. Have the agent create and gate the bootstrap tools in the plan's order: Black–Scholes/
+1. Wire the quant coordinator from typed snapshots to the completed saved-tool sandbox executor,
+   including bounded outputs and persisted tool-run results. For construction, supply bounded
+   selected dependency source.
+2. Have the agent create and gate the bootstrap tools in the plan's order: Black–Scholes/
+
    Greeks, IV solver, realized volatility, payoff/break-even, instrument comparison, then a
-   binomial tree. The agent, not a human, writes these tools.
-6. After a pending specialized tool is used, enqueue its generalization task. Add a worker that
+    binomial tree. The agent, not a human, writes these tools.
+3. After a pending specialized tool is used, enqueue its generalization task. Add a worker that
+
    builds/gates the general foundation and refactors/retests the specialized tool afterward.
 
 ### 3. Implement evidence and context agents
@@ -157,6 +184,7 @@ done.
 2. Implement research on primary sources (SEC/earnings/Form 4) with traceable `ResearchEvidence`.
 3. Implement macro (FRED/current sources) and read-only portfolio context.
 4. Ensure all agent inputs are typed IDs/records, not unbounded message history or raw provider
+
    payloads.
 
 ### 4. Implement decision workflow and ticket
@@ -174,21 +202,21 @@ gateway, idempotency, kill switch, limit walk, and fill reconciliation are all t
 ## Working conventions
 
 - Never place credentials, broker tokens, account values, or raw personal data in prompts, logs,
-  tests, source control, or agent-written sandbox inputs.
+tests, source control, or agent-written sandbox inputs.
 - Use `apply_patch` for repository edits. Preserve unrelated user changes in the dirty tree.
 - Use `uv run pytest`, `uv run ruff check .`, and `uv run mypy src tests` before handoff.
 - `workspace/` is private and gitignored. It now contains genuine archived AAPL market snapshots
-  and the historical cache from smoke tests; do not commit it.
+and the historical cache from smoke tests; do not commit it.
 - Keep all Webull calls read-only unless and until Phase 7 execution work is explicitly requested.
 - Update this document and the relevant plan/prompt version whenever an architectural decision
-  changes.
+changes.
 
 ## Current verification baseline
 
 At this handoff, the full local suite passes:
 
 ```sh
-uv run pytest          # 42 tests
+uv run pytest          # 67 tests
 uv run ruff check .
 uv run mypy src tests
 ```

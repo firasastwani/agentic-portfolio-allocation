@@ -38,5 +38,8 @@ class Thesis(BaseModel):
     claims: list[Claim]
     # Tested against alternatives as an `instrument` claim, not obeyed.
     stated_instrument: str | None = None
+    # A parser may deliberately leave an ambiguous assertion out of ``claims``.  Retaining its
+    # question makes that omission visible and prevents downstream nodes from guessing.
+    clarification_questions: list[str] = Field(default_factory=list)
     parser_model: str
     parser_prompt_version: str

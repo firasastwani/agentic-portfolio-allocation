@@ -1,11 +1,41 @@
-"""Quant agent: searches its tool library, builds and gates missing tools, and runs them in the
-Docker sandbox (plan section 7). It never ships human-written quant code. Stub until phase 2.
-"""
+"""Host-controlled quant coordinator; no model output can bypass saved-tool gates."""
 
 from langgraph.runtime import Runtime
 
+from thesis_system.domain.quant import QuantResult
 from thesis_system.graph.state import RunContext, RunState
+from thesis_system.ids import new_id
+from thesis_system.quant.registry import search
 
 
 def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
-    return {"quant_result_ids": []}
+    """Search before analysis and persist a typed no-recommendation when capability is missing."""
+    thesis_id = state["thesis_id"]
+    snapshot_id = state.get("market_snapshot_id")
+    # Every supported thesis ultimately needs a tool that compares no-trade, shares, and eligible
+    # option structures. The empty bootstrap library therefore blocks safely rather than allowing
+    # a language model to calculate those quantities in prose.
+    candidates = search("instrument comparison")
+    selected = [entry for entry in candidates if entry.canonical]
+    result = QuantResult(
+        id=new_id("quant"),
+        thesis_id=thesis_id,
+        snapshot_id=snapshot_id,
+        status="blocked",
+        blocking_reason=(
+            "No gate-passing canonical instrument-comparison tool is available; no quantitative "
+            "recommendation was produced."
+        ),
+        searched_tool_ids=[entry.id for entry in candidates],
+        tool_ids=[entry.id for entry in selected],
+        tool_hashes={entry.id: entry.content_hash for entry in selected},
+        explanation=(
+            "Registry search completed before analysis. Saved-tool execution is not yet wired."
+        ),
+    )
+    runtime.context.store.put_record("quant_result", result.id, result)
+    runtime.context.store.audit(
+        "quant_blocked",
+        {"quant_result_id": result.id, "thesis_id": thesis_id, "reason": result.blocking_reason},
+    )
+    return {"quant_result_ids": [result.id]}

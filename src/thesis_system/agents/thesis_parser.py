@@ -1,0 +1,105 @@
+"""Structured thesis parsing behind a small, injectable boundary.
+
+The graph owns identity, persistence, and downstream routing.  This module only turns authorized
+user text into a typed parse; it never receives market, account, or execution data.
+"""
+
+import re
+from datetime import date
+from typing import Literal, Protocol
+
+from langchain_core.language_models import BaseChatModel
+from pydantic import BaseModel, Field, field_validator
+
+from thesis_system.config import ModelsConfig
+from thesis_system.domain.thesis import ClaimKind, Condition
+from thesis_system.models import chat_model, model_spec
+
+PROMPT_VERSION = "orchestrator.parse_thesis.v1"
+
+SYSTEM_PROMPT = """You parse a user's investment thesis into discrete, testable claims. You do
+not assess whether it is correct, research it, choose an instrument, size a position, or recommend
+a trade. Extract tickers, direction, horizon, and a stated instrument preference. Turn each
+material assertion into a narrowly worded claim. For every claim provide observable confirmation
+and invalidation conditions, each naming a metric or event and source; do not manufacture
+thresholds. If a falsifiable claim cannot be formed, omit it and add one concise clarification
+question. Every claim remains untested and has no evidence IDs. Return only the requested schema."""
+
+
+class ParsedClaim(BaseModel):
+    statement: str
+    kind: ClaimKind
+    horizon: str
+    confirm_if: list[Condition] = Field(min_length=1)
+    invalidate_if: list[Condition] = Field(min_length=1)
+    user_confidence: Literal["low", "medium", "high"] | None = None
+
+
+class ThesisParse(BaseModel):
+    tickers: list[str] = Field(default_factory=list)
+    direction: Literal["bullish", "bearish", "neutral", "volatility"]
+    horizon: str
+    claims: list[ParsedClaim] = Field(default_factory=list)
+    stated_instrument: str | None = None
+    clarification_questions: list[str] = Field(default_factory=list)
+
+    @field_validator("tickers")
+    @classmethod
+    def _validate_tickers(cls, tickers: list[str]) -> list[str]:
+        normalized = [ticker.strip().upper() for ticker in tickers]
+        invalid = [ticker for ticker in normalized if not re.fullmatch(r"[A-Z]{1,5}", ticker)]
+        if invalid:
+            raise ValueError(f"Invalid ticker symbols: {invalid}")
+        return normalized
+
+
+class ThesisParser(Protocol):
+    @property
+    def model_name(self) -> str: ...
+
+    def parse(self, raw_thesis: str) -> ThesisParse: ...
+
+
+class LangChainThesisParser:
+    """Synchronous adapter because LangGraph invokes this node synchronously."""
+
+    def __init__(self, models: ModelsConfig) -> None:
+        self._models = models
+
+    @property
+    def model_name(self) -> str:
+        return model_spec("orchestrator", self._models).model
+
+    def parse(self, raw_thesis: str) -> ThesisParse:
+        model: BaseChatModel = chat_model("orchestrator", self._models)
+        structured = model.with_structured_output(ThesisParse)
+        parsed = structured.invoke(
+            [
+                ("system", SYSTEM_PROMPT),
+                ("human", f"Current date: {date.today().isoformat()}\n\nThesis:\n{raw_thesis}"),
+            ]
+        )
+        if not isinstance(parsed, ThesisParse):
+            raise TypeError("Thesis parser returned an invalid structured result.")
+        return parsed
+
+
+class OfflineThesisParser:
+    """Safe test/offline parser; it intentionally creates no tradable universe.
+
+    The interactive application always supplies ``LangChainThesisParser``.  This fallback preserves
+    fixture-only graph tests without silently extracting a ticker from unstructured prose.
+    """
+
+    @property
+    def model_name(self) -> str:
+        return "offline-no-model"
+
+    def parse(self, raw_thesis: str) -> ThesisParse:
+        return ThesisParse(
+            direction="neutral",
+            horizon="unspecified",
+            clarification_questions=[
+                "Configure the thesis parser model before collecting market data."
+            ],
+        )

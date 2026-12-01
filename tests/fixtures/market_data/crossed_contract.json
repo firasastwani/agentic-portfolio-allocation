@@ -1,0 +1,33 @@
+{
+  "id": "snapshot_crossed_contract",
+  "ticker": "SNEX",
+  "underlying": {
+    "symbol": "SNEX",
+    "bid": 100.0,
+    "ask": 101.0,
+    "provenance": {
+      "source": "webull",
+      "retrieved_at": "2026-11-30T15:00:00Z",
+      "as_of": "2026-11-30T15:00:00Z",
+      "freshness": "live"
+    }
+  },
+  "option_chain": [
+    {
+      "contract_symbol": "SNEX271217C00100000",
+      "underlying_symbol": "SNEX",
+      "expiry": "2027-12-17",
+      "strike": 100.0,
+      "right": "call",
+      "bid": 5.2,
+      "ask": 5.0,
+      "open_interest": 100,
+      "provenance": {
+        "source": "webull",
+        "retrieved_at": "2026-11-30T15:00:00Z",
+        "as_of": "2026-11-30T15:00:00Z",
+        "freshness": "live"
+      }
+    }
+  ]
+}

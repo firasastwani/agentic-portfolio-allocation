@@ -17,6 +17,10 @@ uv run thesis          # Textual TUI
 Models are chosen per agent in `config/app.toml` as LangChain `"provider:model"` strings.
 Hard risk limits and the execution switch live in `config/risk.toml`.
 
+The structured thesis parser extracts and validates the ticker universe before collection. The
+current market-data collector supports one ticker per run; an ambiguous or multi-ticker thesis
+fails closed with a clarification request.
+
 ## Development
 
 ```sh

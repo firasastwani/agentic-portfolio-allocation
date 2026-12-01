@@ -1,14 +1,28 @@
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, cast
 
 import pytest
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
+from thesis_system.agents.market_data import MarketDataValidationFailed
+from thesis_system.agents.thesis_parser import ThesisParse
 from thesis_system.config import RiskConfig
+from thesis_system.domain import DataProvenance, MarketSnapshot, UnderlyingQuote
 from thesis_system.graph.build import build_graph
 from thesis_system.graph.state import RunContext
+from thesis_system.market_data.pipeline import CollectedMarketData, MarketDataPipeline
+from thesis_system.market_data.session import UsEquitySession
+from thesis_system.market_data.validation import MarketDataValidationReport, ValidationIssue
 from thesis_system.storage import Store
+
+
+class _StaticParser:
+    model_name = "test-parser"
+
+    def parse(self, raw_thesis: str) -> ThesisParse:
+        return ThesisParse(tickers=["SNEX"], direction="bullish", horizon="one month")
 
 
 def _start(
@@ -48,3 +62,54 @@ def test_approval_in_recommend_only_mode_places_nothing(store: Store, risk: Risk
     final = graph.invoke(Command(resume="approve"), config, context=context)
     assert store.latest_approval(result["ticket_id"]) == "approved"
     assert final["placed"] == "not_placed"
+
+
+class _InvalidMarketData:
+    def collect(self, ticker: str, *, purpose: str) -> CollectedMarketData:
+        assert (ticker, purpose) == ("SNEX", "analysis")
+        at = datetime(2026, 11, 30, 15, 0, tzinfo=UTC)
+        snapshot = MarketSnapshot(
+            id="snapshot_invalid",
+            ticker=ticker,
+            underlying=UnderlyingQuote(
+                symbol=ticker,
+                bid=0,
+                ask=0,
+                provenance=DataProvenance(
+                    source="webull", retrieved_at=at, as_of=at, freshness="live"
+                ),
+            ),
+        )
+        return CollectedMarketData(
+            snapshot=snapshot,
+            report=MarketDataValidationReport(
+                snapshot_id=snapshot.id,
+                snapshot_issues=[
+                    ValidationIssue(
+                        code="underlying_zero_bid", level="error", message="invalid fixture"
+                    )
+                ],
+            ),
+            session=UsEquitySession(True, at.date(), at, at),
+        )
+
+
+def test_invalid_market_snapshot_stops_graph_before_ticketing(
+    store: Store, risk: RiskConfig
+) -> None:
+    graph = build_graph(InMemorySaver())
+    context = RunContext(
+        store=store,
+        risk=risk,
+        market_data=cast("MarketDataPipeline", _InvalidMarketData()),
+        thesis_parser=_StaticParser(),
+    )
+
+    with pytest.raises(MarketDataValidationFailed, match="underlying_zero_bid"):
+        graph.invoke(
+            {"raw_thesis": "SNEX overreacted"},
+            {"configurable": {"thread_id": "invalid-market-data"}},
+            context=context,
+        )
+
+    assert store.get_record("market_snapshot", "snapshot_invalid", MarketSnapshot).ticker == "SNEX"

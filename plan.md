@@ -96,10 +96,10 @@ Each agent is a LangGraph node with its own model and an explicit tool list. Age
 
 Constraints this places on the design (added):
 
-- **Approval lives in the database `approval` table, not in graph state.** A resumed checkpoint or interrupt is never evidence of approval.
+- **Approval lives in the database** `approval` **table, not in graph state.** A resumed checkpoint or interrupt is never evidence of approval.
 - **Interrupted nodes re-run from the top on resume,** so any side effect before an `interrupt()` must be idempotent.
 - **Graph state holds IDs** (`thesis_id`, `snapshot_id`, `ticket_id`, `evidence_ids`), not large records. Checkpoints are pruned on a retention schedule.
-- **Trade-path nodes run with `durability="sync"`.**
+- **Trade-path nodes run with** `durability="sync"`**.**
 - **Tracing stays local or self-hosted,** because prompts contain personal financial data. Hosted tracing is off by default.
 
 ### 3.5 Component layout
@@ -112,7 +112,7 @@ LangGraph orchestrator ---------------------------------- shared read-only data 
         |
 Tools and infrastructure
   +-- Webull data tools (official SDK) + validation + Parquet/DuckDB cache
-  +-- Free-source tools: SEC EDGAR, FRED, second price source
+  +-- Free-source tools: SEC EDGAR, FRED
   +-- Quant tool library: registry, Docker sandbox runner, testing gate
   +-- Orchestrator risk limits (hard-coded, config-driven)
   +-- Ticket renderer, journal writer, alert rules, email notifier
@@ -238,17 +238,17 @@ These are the models institutions use. The agent selects from them depending on 
 The library balances durable capability with thesis-specific efficiency. It contains two tiers:
 
 - **General suite** (`quant_tools/library/general/`): small, composable, parameterized primitives
-  with stable contracts—such as pricing, Greeks, volatility estimation, payoff calculation, and
-  common scenario transformations. These tools must be free of run-specific facts and are
-  maintained as the reusable foundation for future work.
+with stable contracts—such as pricing, Greeks, volatility estimation, payoff calculation, and
+common scenario transformations. These tools must be free of run-specific facts and are
+maintained as the reusable foundation for future work.
 - **Specialized suite** (`quant_tools/library/specialized/`): thin, purpose-built tools for a
-  particular structure, market convention, or analytical situation. A specialized tool composes
-  or configures a compatible general-suite tool when one exists, adding the full logic genuinely
-  specific to its problem. When no compatible generalizable outline exists, it may be built,
-  gated, and used immediately with `pending_generalization` status; the agent then develops and
-  gates that reusable foundation after the initial result is persisted, and refactors the
-  specialized tool onto it. Its narrower applicability, assumptions, and dependencies must be
-  explicit in the registry.
+particular structure, market convention, or analytical situation. A specialized tool composes
+or configures a compatible general-suite tool when one exists, adding the full logic genuinely
+specific to its problem. When no compatible generalizable outline exists, it may be built,
+gated, and used immediately with `pending_generalization` status; the agent then develops and
+gates that reusable foundation after the initial result is persisted, and refactors the
+specialized tool onto it. Its narrower applicability, assumptions, and dependencies must be
+explicit in the registry.
 
 The agent searches the general suite first, then applicable specialized tools. If existing general
 tools can solve the request through composition or configuration, it builds a specialized tool on
@@ -273,7 +273,7 @@ searchable so the agent can select the smallest sufficient context.
 
 ### 7.5 Registry
 
-- **`quant_tools/INDEX.md`** is the markdown index described in the brief. It has one entry per tool, with a small structured header (id, version, content hash, tier, quantity computed, inputs, outputs, assumptions, dependencies, scope, status, `canonical` flag) followed by a plain-language description.
+- `quant_tools/INDEX.md` is the markdown index described in the brief. It has one entry per tool, with a small structured header (id, version, content hash, tier, quantity computed, inputs, outputs, assumptions, dependencies, scope, status, `canonical` flag) followed by a plain-language description.
 - The index is generated from the tool modules' docstrings, so it cannot drift from the code.
 - Tools are plain Python files in the repo, version-controlled with git.
 - For each quantity (for example, "European option price" or "implied vol"), exactly one saved tool is marked **canonical** and is what tickets use. A new tool for a quantity that already has a canonical tool must agree with it on the reference cases before it can replace it. Replacement is a versioned, logged event.
@@ -375,7 +375,6 @@ The quant agent explains the table. It cannot change the numbers, and the ticket
   - Outside market hours, data is labeled "market closed, last quote at …" and can be used for analysis only.
   - Prices are refreshed before any order.
 - Reject chains whose underlying price disagrees with the live quote. This catches the failure from the design conversation, where a cached December 2025 chain with an old stock price nearly got used.
-- Cross-check the underlying price against a second source (8.5). Free quotes are often delayed, so the tolerance scales with the source's delay and the stock's volatility. The check catches gross errors (wrong ticker, a days-old snapshot, an unadjusted split).
 - Flag crossed or locked markets, zero bids, and missing open interest.
 - The quant agent refuses to price off anything not labeled `live` (for current pricing) or `cached-historical` (for history). The sandbox runner enforces this on input files.
 
@@ -401,7 +400,6 @@ The Webull options-data subscription and LLM usage are separate costs. Check eac
 | Fundamentals, statements, insider/institutional data, news | Webull OpenAPI | Confirm the SDK exposes what the MCP docs list. Secondary to filings. |
 | Filings, earnings releases, insider transactions | SEC EDGAR | Primary and free. Earnings releases are usually 8-K exhibit 99.1; insider trades are Form 4. Requires a descriptive User-Agent and a request-rate cap. |
 | Rates, inflation, credit spreads | FRED API | For the macro agent. |
-| Second price source | A free daily-history or delayed-quote API, chosen in phase 1 | Prefer official free tiers. Scrapers are a last resort and never the only check. |
 | Earnings call transcripts, analyst notes | No reliable free source | Known gap. Research says when a conclusion depends on material it could not read. |
 | Web and news search | The chosen LLM provider's built-in search, or a free-tier search API | Decided with model selection. |
 
@@ -593,8 +591,8 @@ Anything that changes before a cache breakpoint invalidates the rest of the pref
 
 **Model-specific settings:**
 
-- **GPT-6.2 and `gpt-6-luna`:** use `prompt_cache_options` (mode and lifetime). Routing is automatic.
-- **`gpt-5.3-codex`:** an older model, so only implicit caching is available. Set a stable `prompt_cache_key` per tool-building session (for example, the tool id), and `prompt_cache_retention="24h"` if data-retention settings allow.
+- **GPT-6.2 and** `gpt-6-luna`**:** use `prompt_cache_options` (mode and lifetime). Routing is automatic.
+- `gpt-5.3-codex`**:** an older model, so only implicit caching is available. Set a stable `prompt_cache_key` per tool-building session (for example, the tool id), and `prompt_cache_retention="24h"` if data-retention settings allow.
 
 **Privacy:** OpenAI stores cached prefixes as encrypted model state, for up to 24 hours by default on accounts without Zero Data Retention. Stable prefixes contain no personal data. Account values, positions, and sizes go in the volatile tail, after the last explicit breakpoint, so they are never written to the cache.
 
@@ -613,61 +611,62 @@ Efficiency work must preserve the system's evidence, provenance, and no-trade be
 not an agent, enforces the following policies.
 
 1. **Deterministic preflight before expensive fan-out.** After thesis parsing and before research,
+
    macro, quant, critic, or decision calls, validate the ticker/instrument universe, snapshot
-   availability and freshness, hard liquidity filters, and basic risk eligibility. A hard failure
-   returns the typed `wait` or `no trade` form with its blocking reason; it does not trigger
-   downstream model calls. This preflight never substitutes for the full validation required for
-   a recommendation.
-
+    availability and freshness, hard liquidity filters, and basic risk eligibility. A hard failure
+    returns the typed `wait` or `no trade` form with its blocking reason; it does not trigger
+    downstream model calls. This preflight never substitutes for the full validation required for
+    a recommendation.
 2. **Claim-scoped, file-backed evidence packets.** Full source evidence remains in its durable
+
    record store. During an active conversation, the host writes compact, claim-specific Markdown
-   packets under `workspace/session_context/<run_id>/`: source IDs, short findings, timestamps,
-   direction, and confidence. Agents receive only packets for the claims they are evaluating and
-   can retrieve a source excerpt by ID when necessary. These files are derived context caches,
-   not authority records, and are deleted when the conversation ends or the workspace retention
-   job prunes them.
-
+    packets under `workspace/session_context/<run_id>/`: source IDs, short findings, timestamps,
+    direction, and confidence. Agents receive only packets for the claims they are evaluating and
+    can retrieve a source excerpt by ID when necessary. These files are derived context caches,
+    not authority records, and are deleted when the conversation ends or the workspace retention
+    job prunes them.
 3. **Incremental critic and decision context.** The critic receives the eligible candidate set
+
    and claim packets needed to challenge it. The decision receives the candidate table, claim
-   ledger, and complete objection ledger, plus evidence detail cited by a material objection or
-   otherwise needed to decide. It can retrieve further cited evidence by ID. Neither agent is
-   given the entire research bundle by default.
-
+    ledger, and complete objection ledger, plus evidence detail cited by a material objection or
+    otherwise needed to decide. It can retrieve further cited evidence by ID. Neither agent is
+    given the entire research bundle by default.
 4. **Option-chain context is filtered by default, complete by request.** The host applies
+
    deterministic quote-age, liquidity, expiry, allowed-structure, and other hard filters before
-   preparing model context. It persists the full chain and all exclusions for audit, while the
-   quant and decision agents initially see eligible candidates and concise exclusion summaries.
-   Both agents have an authorized, provenance-logged host tool call to inspect the full validated
-   chain—or a requested strike/expiry slice—when they judge it necessary. This is deterministic
-   retrieval, not a sub-agent: the model selects the scope, while host code validates the request,
-   reads the immutable snapshot, paginates or slices the response, and returns only matching
-   records. The prompt must state that this capability exists; it must not imply that the initial
-   filtered context is complete.
-
+    preparing model context. It persists the full chain and all exclusions for audit, while the
+    quant and decision agents initially see eligible candidates and concise exclusion summaries.
+    Both agents have an authorized, provenance-logged host tool call to inspect the full validated
+    chain—or a requested strike/expiry slice—when they judge it necessary. This is deterministic
+    retrieval, not a sub-agent: the model selects the scope, while host code validates the request,
+    reads the immutable snapshot, paginates or slices the response, and returns only matching
+    records. The prompt must state that this capability exists; it must not imply that the initial
+    filtered context is complete.
 5. **Folder-backed portfolio state and startup diff.** `workspace/portfolio_state/` holds the
+
    latest normalized broker portfolio snapshot and a deterministic diff history. At startup, the
-   host fetches fresh broker state, writes the new snapshot, diffs it against the prior one, and
-   recomputes only the dependent portfolio calculations affected by changed holdings, cash, tax
-   lots, or fills (such as concentration and overlap). The broker remains the authority; the
-   folder is a private local cache and audit aid. Reconciliation after execution updates the same
-   state so the next startup has a reliable baseline.
-
+    host fetches fresh broker state, writes the new snapshot, diffs it against the prior one, and
+    recomputes only the dependent portfolio calculations affected by changed holdings, cash, tax
+    lots, or fills (such as concentration and overlap). The broker remains the authority; the
+    folder is a private local cache and audit aid. Reconciliation after execution updates the same
+    state so the next startup has a reliable baseline.
 6. **Bounded quant build and repair loops.** For each failed gate, return compact structured
+
    diagnostics—test names, failure values, coverage summary, and mutation survivors—rather than
-   raw logs. Cache gate results by tool content hash, cap repair attempts, and return a typed
-   blocked/no-recommendation result once the cap is reached. An unchanged tool never reruns its
-   full gate merely because a later thesis reused it.
-
+    raw logs. Cache gate results by tool content hash, cap repair attempts, and return a typed
+    blocked/no-recommendation result once the cap is reached. An unchanged tool never reruns its
+    full gate merely because a later thesis reused it.
 7. **Schema-level output budgets.** Typed schemas impose field-level caps for rationale length,
-   citation count, evidence excerpts, and repeated explanation. Agents exchange record IDs and
-   concise findings rather than duplicating source prose. A host validator rejects or truncates
-   excess nonessential prose without removing required evidence IDs or safety fields.
 
+   citation count, evidence excerpts, and repeated explanation. Agents exchange record IDs and
+    concise findings rather than duplicating source prose. A host validator rejects or truncates
+    excess nonessential prose without removing required evidence IDs or safety fields.
 8. **Measure avoided work, not only token totals.** In addition to the metrics in 14.1, record
+
    preflight-blocked runs, downstream calls avoided, evidence tokens per claim, option-chain rows
-   filtered before model context, full-chain inspection calls, portfolio calculations reused after
-   startup diffs, quant repair attempts, and gate-cache hits. The TUI reports these by stage so
-   optimizations are kept only when they save cost or latency without reducing evaluation quality.
+    filtered before model context, full-chain inspection calls, portfolio calculations reused after
+    startup diffs, quant repair attempts, and gate-cache hits. The TUI reports these by stage so
+    optimizations are kept only when they save cost or latency without reducing evaluation quality.
 
 ## 15. Rollout: recommend-only first
 
@@ -700,7 +699,7 @@ The brief's phases come first. Later phases are added.
 **Phase 2 — Quant tool-building workflow.**
 
 - Harden the sandbox, registry, testing gate, reference-case set, canonical-tool rules, runtime bounds, and demotion (section 7).
-- The quant agent then builds the bootstrapping tools (7.2) through the workflow: Black–Scholes, Greeks, implied-vol solver, and historical vol, each checked against known values. It continues with payoff/break-even, instrument comparison, and a binomial tree.
+- The quant agent then builds the bootstrapping tools (7.2) through the workflow: Black–Scholes, Greeks, implied-vol solver, and historical vol, each checked against known values. It continues with payoff/break-even, instrument comparison, and a binomial tree. These are NOT all of the tool families available to the agent, if it deems others necessary, it can create them according to the registration contract.
 
 *Exit:*
 
@@ -838,7 +837,6 @@ Added:
   - provenance.
 - **Bootstrapping cost:** the first runs spend time and tokens building tools. Mitigated by building the core set in phase 2 before live use.
 - **Concentration:** with no per-name cap or warning and shares counted at 30%, one idea can put about a third of the account in one stock, and gaps can exceed 30%. This was a deliberate owner choice, and the ticket shows the numbers.
-- **Free-data fragility:** free sources change terms or break, and free quotes are delayed. The run stops when cross-check data is unavailable.
 - **Alert fatigue or a silently dead monitor:** mitigated by deduplication, digests, and health emails.
 - **Supply chain:** pin and hash-lock dependencies, and use only official broker packages.
 - **Privacy:** keep tracing local and personal data in a separate private repo.
@@ -869,20 +867,3 @@ From the owner question rounds (November 30, 2026):
 - **Data budget:** $0 beyond Webull.
 - **Limits:** maximum loss per idea of 10% of equity (shares at 30% of notional); no per-name cap or warning.
 - **Exits:** scheduled, notify-only alerts by email, plus an on-demand `review` command.
-
-## 22. Open questions
-
-The brief's open questions are answered in this plan: claim schema (section 5), instrument choice (7.10), thin chains (section 10), minimum backtest (section 17), tool gate, registry, and sandbox (sections 7 and 9), and decision-agent weighting and testing (section 11).
-
-Still to settle during implementation:
-
-- Whether the decision agent moves to the strongest tier, and a second provider so the critic and decision agent can use different model families (section 14).
-- Free second price source and web-search option (8.5).
-- Thresholds: staleness age, spread and open-interest filters, scoring weights, limit-walk step and interval, mutation score and coverage.
-- The initial contents of the reference-case set (7.1), curated before phase 2.
-- Whether Webull keys can be scoped read-only for the alert monitor.
-- Checkpoint and snapshot retention.
-
-## 23. Caveats
-
-This is a design document, not financial advice. All market figures, prices, and dates came from web searches during the design conversation and were not independently verified; re-check them. The SNEX options chain could not be retrieved live, so no implied volatility or premium numbers have been computed yet.
