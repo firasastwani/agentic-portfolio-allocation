@@ -3,6 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 
+from langgraph.runtime import Runtime
 from pydantic import AwareDatetime, BaseModel, Field
 
 from thesis_system.agents.thesis_parser import ThesisParse
@@ -10,8 +11,9 @@ from thesis_system.config import MarketDataValidationConfig
 from thesis_system.domain.evidence import EvidenceCollectionAgent, ResearchEvidence
 from thesis_system.domain.market import MarketSnapshot
 from thesis_system.domain.portfolio import PortfolioContext
+from thesis_system.domain.quant import QuantResult, ShareComparison
 from thesis_system.domain.thesis import Thesis
-from thesis_system.graph.state import RunContext
+from thesis_system.graph.state import RunContext, RunState
 from thesis_system.ids import new_id
 from thesis_system.market_data.pipeline import MarketDataPipeline
 from thesis_system.market_data.session import UsEquityMarketCalendar
@@ -32,6 +34,22 @@ class ReplayCase(BaseModel):
     snapshot: MarketSnapshot
     portfolio: PortfolioContext
     evidence: list[RecordedEvidence]
+    recorded_comparison: ShareComparison | None = None
+
+    def replay_quant(self, state: RunState, runtime: Runtime[RunContext]) -> RunState:
+        if self.recorded_comparison is None or runtime.context.quant_sandbox is not None:
+            raise ValueError("A recorded comparison requires an isolated replay context")
+        result = QuantResult(
+            id=new_id("quant"),
+            thesis_id=state["thesis_id"],
+            snapshot_id=state["market_snapshot_id"],
+            status="complete",
+            outputs={"share_comparison": self.recorded_comparison.model_dump()},
+            explanation="Synthetic recorded comparison; replay only.",
+        )
+        runtime.context.store.put_record("quant_result", result.id, result)
+        runtime.context.store.audit("fixture_comparison_replayed", {"result_id": result.id})
+        return {"quant_result_ids": [result.id]}
 
 
 class ReplayProviders:

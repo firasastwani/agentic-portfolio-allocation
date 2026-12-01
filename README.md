@@ -34,6 +34,16 @@ Press Enter on the prefilled thesis, enter `confirm` after checking the claim, a
 and contradictory earnings evidence. The expected outcome is wait. Replay writes its records
 under `.replay-workspace/` and uses local substitutes for the model and provider clients.
 
+For the positive control, use `tests/fixtures/replay/supported_shares.json` with the same
+command. Its primary-source evidence and comparison are **synthetic recorded responses**.
+The expected draft is five DEMO shares, with a limit of 100 and a policy loss of 151
+including fees. Approval ends in `not_placed`. A separate Docker integration test exercises
+actual tool execution and promotion using a nonfinancial fixture:
+
+```sh
+THESIS_TEST_DOCKER=1 uv run --offline pytest -q tests/test_quant_lifecycle.py
+```
+
 ```sh
 uv run pytest
 uv run ruff check . && uv run ruff format --check .

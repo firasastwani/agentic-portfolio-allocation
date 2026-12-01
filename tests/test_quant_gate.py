@@ -33,7 +33,7 @@ def _files(tmp_path: Path) -> tuple[Path, Path, Path]:
     suite = tmp_path / "gate_suite.py"
     suite.write_text("print('{}')\n")
     references = tmp_path / "reference_cases.json"
-    references.write_text(json.dumps({"cases": []}))
+    references.write_text(json.dumps({"cases": [{"payload": {"x": 7}, "expected": {"y": 7}}]}))
     return tool, suite, references
 
 
@@ -57,8 +57,11 @@ def test_gate_validates_complete_repeated_sandbox_evidence(
     calls: list[list[Path]] = []
 
     def fake_run(entrypoint: Path, inputs: list[Path], *args: Any, **kwargs: Any) -> dict[str, Any]:
-        assert entrypoint == suite
         calls.append(inputs)
+        if entrypoint.name == "tool_runner.py":
+            assert inputs[0] == tool and json.loads(inputs[1].read_text()) == {"x": 7}
+            return {"y": 7}
+        assert entrypoint == suite
         return _evidence()
 
     monkeypatch.setattr("thesis_system.quant.gate.run_in_sandbox", fake_run)
@@ -67,7 +70,14 @@ def test_gate_validates_complete_repeated_sandbox_evidence(
     assert result.ok
     assert set(result.passed) == set(CHECKS)
     assert result.evidence_hash is not None
-    assert len(calls) == 2
+    assert len(calls) == 4
+
+
+def test_empty_independent_reference_suite_fails_before_execution(tmp_path: Path) -> None:
+    tool, suite, references = _files(tmp_path)
+    references.write_text('{"cases":[]}')
+    result = run_gate(tool, suite, references, image=IMAGE, limits=SandboxLimits(1, 128, 5))
+    assert not result.ok
 
 
 def test_gate_fails_closed_for_static_and_incomplete_suite_evidence(

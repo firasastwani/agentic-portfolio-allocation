@@ -1,5 +1,43 @@
 # Development handoff
 
+## Docker lifecycle and positive replay verification
+
+The latest milestone supersedes the Docker and positive-path gaps in the checkpoint below.
+All work is local to the original folder and feature branch. No provider or model account was used.
+
+- The daemon had the pinned Python image cached under its repository-and-digest name. The config
+  now uses that name with the same digest and Docker runs with `--pull=never`. The gate runs
+  the actual candidate twice per independent reference case using the host's sandbox runner.
+  Only the payload is mounted for these checks; the host compares the complete returned JSON
+  against the expected result. Empty reference sets fail.
+- A simulated author provided a nonfinancial echo tool to a temporary registry. The real Docker
+  gate rejected the faulty implementation despite affirmative suite self-reports. A corrected
+  candidate passed, was promoted, was reused without another author invocation, and returned
+  the expected result for an unseen input. No production financial tool was authored or promoted.
+- The normal TUI can replay a synthetic long-share comparison. The same decision and ticket
+  code checks claim confirmation, primary supporting facts, market report, direction, quote,
+  portfolio overlap and the configured loss cap. The ticket shows quantity, limit, alternatives,
+  exit plan and evidence IDs. A recorded comparison is accepted only through the replay graph.
+  The production graph uses its registry and sandbox. The two paths were verified separately.
+- The positive control produced a five-share draft with policy loss 151 and no placement.
+  Inverse direction, over-cap size, mismatched quote, existing overlap and contradictory
+  evidence each returned wait. The earlier thin-chain replay still passes.
+
+```sh
+THESIS_TEST_DOCKER=1 uv run --offline pytest -q # 84 passed, including the real Docker case
+uv run --offline ruff check .                 # all checks passed
+uv run --offline mypy src tests               # no issues in 80 source files
+uv run --offline thesis --replay tests/fixtures/replay/supported_shares.json
+```
+
+Remaining: production-quality independently verified financial tools and numerical tolerances,
+dependency execution and generalization, primary-document analysis, option structures,
+full material-objection sizing and evidence-backed rebuttal, and local notify-only monitoring.
+The independent comparison checks exact JSON values; numerical tolerances need per-output
+specifications. The Docker test establishes lifecycle behavior only. It does not establish
+financial validity, real model generation, or independent measurement of all suite-reported
+properties. The configured OpenAI account remains unfunded and Webull remains untested here.
+
 ## Verified recommend-only checkpoint, 2026-12-01
 
 Use the original `Agentic Portfolio Allocation` folder on

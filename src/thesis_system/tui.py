@@ -54,6 +54,17 @@ def render_ticket(ticket: Ticket) -> str:
         f"What would change my mind: {d.what_would_change_mind}",
         ticket.disclaimer,
     ]
+    if proposal := d.share_comparison:
+        lines.extend(
+            [
+                f"Quantity: {proposal.quantity} shares at limit {proposal.limit_price}",
+                f"Shares: {proposal.shares}",
+                f"No trade: {proposal.no_trade}",
+                f"Options: {proposal.options}",
+                f"Exit plan: {proposal.exit_plan}",
+                f"Evidence: {', '.join(d.evidence_ids)}",
+            ]
+        )
     return "\n".join(lines)
 
 
@@ -115,6 +126,7 @@ class ThesisApp(App[None]):
         self.graph = build_graph(
             SqliteSaver(self._checkpoint_conn),
             review_claims=configure_market_data or replay is not None,
+            replay=replay,
         )
         self._claim_review = False
         self._can_confirm = False

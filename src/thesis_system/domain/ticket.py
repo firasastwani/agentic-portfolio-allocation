@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from thesis_system.domain.quant import ShareComparison
+
 Structure = Literal["shares", "long_call", "long_put", "call_debit_spread", "put_debit_spread"]
 Outcome = Literal["proceed", "proceed_modified", "wait", "reject"]
 
@@ -31,6 +33,8 @@ class Decision(BaseModel):
     what_would_change_mind: str
     model: str
     prompt_version: str
+    share_comparison: ShareComparison | None = Field(default=None, exclude_if=lambda v: v is None)
+    evidence_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def _complete_objection_ledger(self) -> "Decision":

@@ -93,6 +93,7 @@ def run_in_sandbox(
     command = [
         "docker",
         "run",
+        "--pull=never",
         "--rm",
         "--network",
         "none",

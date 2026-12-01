@@ -5,9 +5,11 @@ import hashlib
 import json
 import tomllib
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from thesis_system.quant.runtime import RUNNER_PATH
 from thesis_system.quant.sandbox import SandboxError, SandboxLimits, run_in_sandbox
 
 CHECKS = (
@@ -48,6 +50,15 @@ class GateResult(BaseModel):
     @property
     def ok(self) -> bool:
         return set(self.passed) == set(CHECKS) and all(self.passed.values())
+
+
+class ReferenceCase(BaseModel):
+    payload: dict[str, object]
+    expected: dict[str, object] = Field(min_length=1)
+
+
+class ReferenceCases(BaseModel):
+    cases: list[ReferenceCase] = Field(min_length=1, max_length=64)
 
 
 class _SuiteEvidence(BaseModel):
@@ -128,8 +139,8 @@ def run_gate(
     if not reference_cases_path.is_file():
         return _failed(tool_path, "Reference-case fixture is required", static=True)
     try:
-        json.loads(reference_cases_path.read_text())
-    except (OSError, json.JSONDecodeError) as error:
+        references = ReferenceCases.model_validate_json(reference_cases_path.read_bytes())
+    except (OSError, ValueError) as error:
         return _failed(tool_path, f"Reference-case fixture is not valid JSON: {error}", static=True)
 
     inputs = [tool_path, reference_cases_path]
@@ -151,6 +162,25 @@ def run_gate(
         return _failed(tool_path, f"Gate suite failed: {error}", static=True)
 
     deterministic = first == second
+    if deterministic and all(suite_checks.values()):
+        # The authored suite cannot certify its own financial outputs. Only the input is mounted
+        # when the host compares actual output to the independent expected result.
+        try:
+            with TemporaryDirectory() as directory:
+                payload = Path(directory) / "payload.json"
+                for case in references.cases:
+                    payload.write_text(json.dumps(case.payload, allow_nan=False))
+                    expected = json.dumps(case.expected, sort_keys=True, allow_nan=False)
+                    for _ in range(2):
+                        actual = run_in_sandbox(
+                            RUNNER_PATH, [tool_path, payload], limits, image=image
+                        )
+                        if json.dumps(actual, sort_keys=True, allow_nan=False) != expected:
+                            return _failed(
+                                tool_path, "Independent reference output mismatch", static=True
+                            )
+        except (OSError, ValueError, SandboxError) as error:
+            return _failed(tool_path, f"Independent reference run failed: {error}", static=True)
     passed = {**suite_checks, "determinism": deterministic, "static_checks": True}
     evidence = json.dumps(first, sort_keys=True, separators=(",", ":"))
     log = first_evidence.summary

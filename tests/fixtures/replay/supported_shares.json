@@ -1,0 +1,83 @@
+{
+  "raw_thesis": "DEMO margins will improve next quarter.",
+  "parsed": {
+    "tickers": [
+      "DEMO"
+    ],
+    "direction": "bullish",
+    "horizon": "next quarter",
+    "claims": [
+      {
+        "statement": "Operating margin will increase.",
+        "kind": "fundamental",
+        "horizon": "next quarter",
+        "confirm_if": [
+          {
+            "description": "Operating margin increases year over year.",
+            "source": "Synthetic earnings release"
+          }
+        ],
+        "invalidate_if": [
+          {
+            "description": "Operating margin declines year over year.",
+            "source": "Synthetic earnings release"
+          }
+        ]
+      }
+    ]
+  },
+  "observed_at": "2026-11-30T15:00:00Z",
+  "snapshot": {
+    "id": "unused_fixture_id",
+    "ticker": "DEMO",
+    "underlying": {
+      "symbol": "DEMO",
+      "bid": 99,
+      "ask": 100,
+      "provenance": {
+        "source": "fixture",
+        "retrieved_at": "2026-11-30T15:00:00Z",
+        "as_of": "2026-11-30T15:00:00Z",
+        "freshness": "live"
+      }
+    },
+    "option_chain": []
+  },
+  "portfolio": {
+    "ticker": "DEMO",
+    "retrieved_at": "2026-11-30T15:00:00Z",
+    "currency": "USD",
+    "equity": 10000,
+    "has_overlap": false,
+    "source": "fixture"
+  },
+  "evidence": [
+    {
+      "agent": "research",
+      "claim_index": 0,
+      "item": {
+        "id": "fixture",
+        "claim_id": "assigned_at_replay",
+        "statement": "Synthetic issuer reported a higher operating margin and reaffirmed guidance.",
+        "source_reference": "fixture:earnings-q3",
+        "publisher": "Synthetic issuer",
+        "published_at": "2026-11-30",
+        "retrieved_at": "2026-11-30T15:00:00Z",
+        "source_tier": "primary",
+        "kind": "fact",
+        "direction": "supports"
+      }
+    }
+  ],
+  "recorded_comparison": {
+    "ticker": "DEMO",
+    "quantity": 5,
+    "limit_price": 100,
+    "fees": 1,
+    "shares": "Five shares express the bullish thesis with a bounded allocation.",
+    "no_trade": "Waiting avoids exposure but misses the recorded upside scenario.",
+    "options": "No eligible listed option appears in the fixture.",
+    "exit_plan": "Review after the next synthetic earnings release.",
+    "change_mind": "A margin decline or withdrawal of guidance would invalidate the thesis."
+  }
+}

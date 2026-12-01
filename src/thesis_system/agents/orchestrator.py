@@ -9,12 +9,13 @@ from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
 from thesis_system.agents.thesis_parser import OfflineThesisParser, ThesisParse
+from thesis_system.domain.portfolio import PortfolioContext
 from thesis_system.domain.thesis import Claim, Thesis
 from thesis_system.domain.ticket import Decision, Ticket
 from thesis_system.graph.state import RunContext, RunState
 from thesis_system.ids import new_id
 from thesis_system.journal import write_journal
-from thesis_system.risk import check_ticket_limits
+from thesis_system.risk import check_ticket_limits, max_loss
 from thesis_system.storage import ApprovalDecision
 
 
@@ -103,6 +104,20 @@ def assemble_ticket(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         snapshot_id=state.get("market_snapshot_id"),
         quant_result_ids=state.get("quant_result_ids", []),
     )
+    proposal = decision.share_comparison
+    if proposal is not None and decision.outcome in {"proceed", "proceed_modified"}:
+        portfolio = store.get_record("portfolio", state["portfolio_snapshot_id"], PortfolioContext)
+        ticket.structure = "shares"
+        ticket.ticker = proposal.ticker
+        ticket.quantity = proposal.quantity
+        ticket.limit_price = proposal.limit_price
+        ticket.equity_at_ticket = portfolio.equity
+        ticket.max_loss = max_loss(
+            "shares",
+            risk.limits,
+            share_notional=proposal.quantity * proposal.limit_price,
+            fees=proposal.fees,
+        )
     if ticket.structure is not None:
         if ticket.max_loss is None or ticket.equity_at_ticket is None:
             raise ValueError("A ticket with a structure must state max loss and equity.")

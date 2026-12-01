@@ -21,6 +21,7 @@ from thesis_system.agents.portfolio import portfolio
 from thesis_system.agents.quant import quant
 from thesis_system.agents.research import research
 from thesis_system.graph.state import RunContext, RunState
+from thesis_system.replay import ReplayCase
 
 READ_ONLY_NODES = {
     "market_data": fetch_market_data,
@@ -46,13 +47,17 @@ def build_graph(
     checkpointer: Checkpointer = None,
     *,
     review_claims: bool = False,
+    replay: ReplayCase | None = None,
 ) -> CompiledStateGraph[RunState, RunContext, RunState, RunState]:
     g = StateGraph(RunState, context_schema=RunContext)
 
     g.add_node("parse_thesis", parse_thesis)
     for name, node in READ_ONLY_NODES.items():
         g.add_node(name, node)
-    g.add_node("quant", quant)
+    if replay is not None and replay.recorded_comparison is not None:
+        g.add_node("quant", replay.replay_quant)
+    else:
+        g.add_node("quant", quant)
     g.add_node("critic", critique)
     g.add_node("decision", decide)
     g.add_node("assemble_ticket", assemble_ticket)
