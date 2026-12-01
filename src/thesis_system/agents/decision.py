@@ -14,10 +14,19 @@ def decide(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     objections = [
         store.get_record("objection", oid, Objection) for oid in state.get("objection_ids", [])
     ]
+    ledger = [
+        objection.model_copy(
+            update={
+                "disposition": "unresolved",
+                "rationale": "Decision analysis is not implemented; concern remains unresolved.",
+            }
+        )
+        for objection in objections
+    ]
     decision = Decision(
         id=new_id("decision"),
         outcome="wait",
-        objections=objections,
+        objections=ledger,
         what_would_change_mind="Real data, quant results, and critic review; agents are stubs.",
         model="stub",
         prompt_version="stub",

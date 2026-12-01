@@ -82,6 +82,7 @@ class ThesisApp(App[None]):
             thesis_parser=(
                 LangChainThesisParser(app_config.models) if configure_market_data else None
             ),
+            quant_sandbox=app_config.quant.sandbox,
         )
         self._checkpoint_conn = sqlite3.connect(settings.checkpoint_db, check_same_thread=False)
         self.graph = build_graph(SqliteSaver(self._checkpoint_conn))

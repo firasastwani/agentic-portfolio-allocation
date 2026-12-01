@@ -11,6 +11,7 @@ from thesis_system.domain import (
     OptionQuote,
     UnderlyingQuote,
 )
+from thesis_system.domain.ticket import Decision, Objection
 
 
 def test_claim_requires_an_invalidation_condition() -> None:
@@ -63,4 +64,27 @@ def test_market_data_provenance_requires_timezone_aware_timestamps() -> None:
             retrieved_at=datetime(2026, 11, 30, 15, 0),
             as_of=datetime(2026, 11, 30, 15, 0),
             freshness="live",
+        )
+
+
+def test_decision_requires_complete_objection_ledger() -> None:
+    objection = Objection(id="o1", text="risk", severity="material", target="claim")
+    with pytest.raises(ValidationError, match="no disposition"):
+        Decision(
+            id="d1",
+            outcome="wait",
+            objections=[objection],
+            what_would_change_mind="x",
+            model="x",
+            prompt_version="x",
+        )
+    rebutted = objection.model_copy(update={"disposition": "rebutted", "rationale": "no"})
+    with pytest.raises(ValidationError, match="must cite evidence"):
+        Decision(
+            id="d1",
+            outcome="wait",
+            objections=[rebutted],
+            what_would_change_mind="x",
+            model="x",
+            prompt_version="x",
         )

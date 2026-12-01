@@ -14,4 +14,5 @@ class QuantResult(BaseModel):
     searched_tool_ids: list[str] = Field(default_factory=list)
     tool_ids: list[str] = Field(default_factory=list)
     tool_hashes: dict[str, str] = Field(default_factory=dict)
+    outputs: dict[str, object] = Field(default_factory=dict)
     explanation: str = Field(max_length=2_000)

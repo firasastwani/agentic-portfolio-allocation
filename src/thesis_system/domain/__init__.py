@@ -1,4 +1,4 @@
-from thesis_system.domain.evidence import ResearchEvidence
+from thesis_system.domain.evidence import EvidenceCollectionResult, ResearchEvidence
 from thesis_system.domain.market import (
     DataProvenance,
     HistoricalBar,
@@ -16,6 +16,7 @@ __all__ = [
     "Condition",
     "DataProvenance",
     "Decision",
+    "EvidenceCollectionResult",
     "HistoricalBar",
     "MarketSnapshot",
     "Objection",

@@ -10,6 +10,8 @@ from thesis_system.domain.market import _require_aware
 SourceTier = Literal["primary", "reputable_secondary", "analyst", "social"]
 EvidenceKind = Literal["fact", "inference"]
 EvidenceDirection = Literal["supports", "contradicts", "context"]
+EvidenceCollectionAgent = Literal["research", "macro"]
+EvidenceCollectionStatus = Literal["blocked", "complete"]
 
 
 class ResearchEvidence(BaseModel):
@@ -32,3 +34,14 @@ class ResearchEvidence(BaseModel):
         _require_aware(self.retrieved_at, "retrieved_at")
         return self
 
+
+class EvidenceCollectionResult(BaseModel):
+    """Durable result for a bounded read-only evidence collection attempt."""
+
+    id: str = Field(min_length=1)
+    agent: EvidenceCollectionAgent
+    thesis_id: str = Field(min_length=1)
+    status: EvidenceCollectionStatus
+    blocking_reason: str | None = None
+    evidence_ids: list[str] = Field(default_factory=list)
+    explanation: str = Field(max_length=2_000)

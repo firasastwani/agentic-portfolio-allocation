@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from typing import Annotated, Literal, TypedDict
 
 from thesis_system.agents.thesis_parser import ThesisParser
-from thesis_system.config import RiskConfig
+from thesis_system.config import QuantSandboxConfig, RiskConfig
 from thesis_system.market_data.pipeline import MarketDataPipeline
 from thesis_system.storage import Store
 
@@ -14,6 +14,8 @@ class RunState(TypedDict, total=False):
     raw_thesis: str
     thesis_id: str
     market_snapshot_id: str
+    research_result_id: str
+    macro_result_id: str
     portfolio_snapshot_id: str
     evidence_ids: Annotated[list[str], operator.add]
     quant_result_ids: list[str]
@@ -30,3 +32,4 @@ class RunContext:
     risk: RiskConfig
     market_data: MarketDataPipeline | None = None
     thesis_parser: ThesisParser | None = None
+    quant_sandbox: QuantSandboxConfig | None = None

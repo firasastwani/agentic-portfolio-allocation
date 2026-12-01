@@ -2,7 +2,7 @@ import hashlib
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 Structure = Literal["shares", "long_call", "long_put", "call_debit_spread", "put_debit_spread"]
 Outcome = Literal["proceed", "proceed_modified", "wait", "reject"]
@@ -21,6 +21,7 @@ class Objection(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list)  # empty means inference
     disposition: Literal["accepted", "rebutted", "unresolved"] | None = None
     rationale: str | None = None
+    rebuttal_evidence_ids: list[str] = Field(default_factory=list)
 
 
 class Decision(BaseModel):
@@ -30,6 +31,17 @@ class Decision(BaseModel):
     what_would_change_mind: str
     model: str
     prompt_version: str
+
+    @model_validator(mode="after")
+    def _complete_objection_ledger(self) -> "Decision":
+        for objection in self.objections:
+            if objection.disposition is None:
+                raise ValueError(f"Objection {objection.id!r} has no disposition")
+            if not objection.rationale:
+                raise ValueError(f"Objection {objection.id!r} needs a disposition rationale")
+            if objection.disposition == "rebutted" and not objection.rebuttal_evidence_ids:
+                raise ValueError(f"Rebutted objection {objection.id!r} must cite evidence")
+        return self
 
 
 class Ticket(BaseModel):

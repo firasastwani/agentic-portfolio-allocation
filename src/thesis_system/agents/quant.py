@@ -2,10 +2,13 @@
 
 from langgraph.runtime import Runtime
 
+from thesis_system.domain.market import MarketSnapshot
 from thesis_system.domain.quant import QuantResult
+from thesis_system.domain.thesis import Thesis
 from thesis_system.graph.state import RunContext, RunState
 from thesis_system.ids import new_id
 from thesis_system.quant.registry import search
+from thesis_system.quant.runtime import run_saved_tool
 
 
 def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
@@ -17,6 +20,34 @@ def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     # a language model to calculate those quantities in prose.
     candidates = search("instrument comparison")
     selected = [entry for entry in candidates if entry.canonical]
+    if selected and snapshot_id and runtime.context.quant_sandbox is not None:
+        thesis = runtime.context.store.get_record("thesis", thesis_id, Thesis)
+        snapshot = runtime.context.store.get_record("market_snapshot", snapshot_id, MarketSnapshot)
+        tool = selected[0]
+        outputs = run_saved_tool(
+            tool,
+            {
+                "thesis": thesis.model_dump(mode="json"),
+                "market_snapshot": snapshot.model_dump(mode="json"),
+            },
+            runtime.context.quant_sandbox,
+        )
+        result = QuantResult(
+            id=new_id("quant"),
+            thesis_id=thesis_id,
+            snapshot_id=snapshot_id,
+            status="complete",
+            searched_tool_ids=[entry.id for entry in candidates],
+            tool_ids=[tool.id],
+            tool_hashes={tool.id: tool.content_hash},
+            outputs=outputs,
+            explanation="Canonical tool executed in the configured sandbox.",
+        )
+        runtime.context.store.put_record("quant_result", result.id, result)
+        runtime.context.store.audit(
+            "quant_completed", {"quant_result_id": result.id, "tool_id": tool.id}
+        )
+        return {"quant_result_ids": [result.id]}
     result = QuantResult(
         id=new_id("quant"),
         thesis_id=thesis_id,

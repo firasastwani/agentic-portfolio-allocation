@@ -145,12 +145,27 @@ Important current quant limitations:
   search and persists a typed `QuantResult` with searched tool IDs, selected hashes, and snapshot
   provenance. With the intentionally empty library it returns a fail-closed blocked result; it
   does not let an LLM calculate or invent quantitative values.
+- [`quant/construction.py`](src/thesis_system/quant/construction.py) confines build/repair
+  candidates to the scratch tier, validates stable tool IDs, and creates the only source-bearing
+  authoring packet from explicitly selected, hash-verified dependencies.
+- [`quant/authoring.py`](src/thesis_system/quant/authoring.py) validates and materializes an
+  agent-authored candidate, gate suite, and JSON reference cases only at the pre-approved scratch
+  path; it is the write boundary before the existing gate/promotion workflow.
+- Research and macro now persist typed fail-closed `EvidenceCollectionResult` records and audits
+  instead of returning silent empty stubs. They still make no model-memory or live-source claims.
+- The decision schema requires a disposition and rationale for every objection, and evidence IDs
+  for every rebuttal; the stub marks concerns unresolved until real decision analysis exists.
 - [`quant/runtime.py`](src/thesis_system/quant/runtime.py) now hash-verifies a registry entry and
   dispatches its `run(payload)` contract through the configured Docker sandbox; the generated
-  module is never imported on the host. The coordinator still needs wiring from typed snapshots to
-  this executor once the first gate-passing tool exists.
+  module is never imported on the host. The coordinator now sends persisted typed thesis and
+  validated snapshot records to a selected canonical tool through that executor, and persists the
+  returned structured output with tool provenance.
 - There are no saved quantitative tools yet, by design. Do not add human-written Black–Scholes,
 Greeks, volatility, sizing, or payoff implementations.
+- The first agent-authored Black–Scholes/Greeks bootstrap attempt was initiated after the
+  authoring boundary was completed, but OpenAI returned HTTP 429 because the configured account
+  has no remaining credits. No scratch artifact was materialized and no tool was promoted; retry
+  only after credits are available.
 - There is no background generalization worker yet; only the durable queue and protocol exist.
 
 ## Recommended implementation order
@@ -167,14 +182,12 @@ done.
 
 ### 2. Build the quant execution infrastructure
 
-1. Wire the quant coordinator from typed snapshots to the completed saved-tool sandbox executor,
-   including bounded outputs and persisted tool-run results. For construction, supply bounded
-   selected dependency source.
-2. Have the agent create and gate the bootstrap tools in the plan's order: Black–Scholes/
+1. Have the agent use the completed construction/repair preparation and gate workflow to create
+   bootstrap tools in the plan's order: Black–Scholes/
 
    Greeks, IV solver, realized volatility, payoff/break-even, instrument comparison, then a
     binomial tree. The agent, not a human, writes these tools.
-3. After a pending specialized tool is used, enqueue its generalization task. Add a worker that
+2. After a pending specialized tool is used, enqueue its generalization task. Add a worker that
 
    builds/gates the general foundation and refactors/retests the specialized tool afterward.
 
@@ -216,7 +229,7 @@ changes.
 At this handoff, the full local suite passes:
 
 ```sh
-uv run pytest          # 67 tests
+uv run pytest          # 73 tests
 uv run ruff check .
 uv run mypy src tests
 ```
