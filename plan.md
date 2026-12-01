@@ -214,8 +214,8 @@ These seed the quant agent's logic. They are rules of thumb to compute per case,
 What the quant agent starts with is infrastructure, not quant tools:
 
 - the **registry** (`quant_tools/INDEX.md`) and a search tool over it;
-- the **Docker sandbox runner** (7.6);
-- the **testing gate** runner (7.5);
+- the **Docker sandbox runner** (7.7);
+- the **testing gate** runner (7.6);
 - a **reference-case set** (`quant_tools/reference_cases/`): human-curated known values that tools are checked against, such as textbook option prices, put–call parity cases, and published examples. This is test data, not code, and the agent cannot edit it.
 
 ### 7.2 Model toolbox the agent may build
@@ -229,27 +229,56 @@ These are the models institutions use. The agent selects from them depending on 
 - **Realized-vol estimators and forecasts** (close-to-close, range-based, GARCH, high-frequency estimators). The gap between implied and forecast realized vol is the core volatility comparison.
 - **Payoff, break-even, and scenario grids** over price × implied vol × time.
 - **Position sizing** with Kelly or a risk budget, plus delta/gamma/vega scenario analysis. The orchestrator's hard limits still cap the result (section 9).
-- **Instrument comparison** across shares, calls, and spreads (7.9).
+- **Instrument comparison** across shares, calls, and spreads (7.10).
 
 **Expected first tools (bootstrapping order):** Black–Scholes price and Greeks → implied-vol solver → historical-vol estimators → payoff and break-even → instrument comparison → binomial tree for American exercise. The agent builds these through the normal workflow in phase 2 (section 16), so the library is populated before the first live thesis.
 
-### 7.3 Workflow (search → reuse or build → test → save)
+### 7.3 Two-tier tool-library dogma
 
-1. **Search first.** The agent searches the registry by name, description, and input/output signature. If a suitable tool exists, it reuses it.
-2. **Build if missing.** Otherwise it writes a new tool in the scratch area (`quant_tools/scratch/`, gitignored), one module per tool. Each tool has a docstring stating its inputs, outputs, units, assumptions, and known limits, plus its own tests.
-3. **Test in the sandbox.** The tool and its tests run in the Docker sandbox against the testing gate (7.5).
-4. **Save only after passing.** A passing tool is committed to `quant_tools/library/`, added to the registry, and becomes reusable. Untested or failing tools stay in scratch and cannot feed a ticket.
-5. **Flag for review.** Newly saved tools are flagged `unreviewed` for Firas to skim (7.7).
+The library balances durable capability with thesis-specific efficiency. It contains two tiers:
+
+- **General suite** (`quant_tools/library/general/`): small, composable, parameterized primitives
+  with stable contracts—such as pricing, Greeks, volatility estimation, payoff calculation, and
+  common scenario transformations. These tools must be free of run-specific facts and are
+  maintained as the reusable foundation for future work.
+- **Specialized suite** (`quant_tools/library/specialized/`): thin, purpose-built tools for a
+  particular structure, market convention, or analytical situation. A specialized tool composes
+  or configures a compatible general-suite tool when one exists, adding the full logic genuinely
+  specific to its problem. When no compatible generalizable outline exists, it may be built,
+  gated, and used immediately with `pending_generalization` status; the agent then develops and
+  gates that reusable foundation after the initial result is persisted, and refactors the
+  specialized tool onto it. Its narrower applicability, assumptions, and dependencies must be
+  explicit in the registry.
+
+The agent searches the general suite first, then applicable specialized tools. If existing general
+tools can solve the request through composition or configuration, it builds a specialized tool on
+that foundation. If no compatible generalizable outline exists, it builds, gates, and uses the
+specialized tool first, then asynchronously builds and gates the smallest stable general primitive
+and refactors the specialized composition. Do not duplicate a general capability in a specialized
+tool once a compatible foundation exists.
+
+This split is also a token-efficiency policy: reuse concise, validated primitives and saved
+specialized compositions rather than regenerating code or loading unrelated tool detail. Registry
+metadata must make each tool's tier, inputs, outputs, assumptions, dependencies, and scope
+searchable so the agent can select the smallest sufficient context.
+
+### 7.4 Workflow (search → reuse or build → test → save)
+
+1. **Search first.** The agent searches the registry by name, description, tier, input/output signature, dependencies, and assumptions. If a suitable tool exists, it reuses it.
+2. **Build if missing.** The agent chooses the appropriate tier. It adds a general tool only for a recurring capability with a stable interface; otherwise, it writes the smallest safe specialized composition in the scratch area (`quant_tools/scratch/`, gitignored), one module per tool. Tool logic must not embed run-specific facts such as a ticker, date, chain, or thesis direction. Each tool has a docstring stating its tier, inputs, outputs, units, assumptions, dependencies, domain/boundary behavior, and known limits, plus its own tests. It remains focused rather than accumulating unrelated speculative features.
+3. **Test in the sandbox.** The tool and its tests run in the Docker sandbox against the testing gate (7.6).
+4. **Save only after passing.** A passing tool is committed to its tier under `quant_tools/library/`, added to the registry, and becomes reusable. Untested or failing tools stay in scratch and cannot feed a ticket.
+5. **Flag for review.** Newly saved tools are flagged `unreviewed` for Firas to skim (7.8).
 6. **Use.** Every run of a saved tool happens in the sandbox. The result is recorded with the tool's id, version, and hash.
 
-### 7.4 Registry
+### 7.5 Registry
 
-- **`quant_tools/INDEX.md`** is the markdown index described in the brief. It has one entry per tool, with a small structured header (id, version, content hash, quantity computed, inputs, outputs, assumptions, status, `canonical` flag) followed by a plain-language description.
+- **`quant_tools/INDEX.md`** is the markdown index described in the brief. It has one entry per tool, with a small structured header (id, version, content hash, tier, quantity computed, inputs, outputs, assumptions, dependencies, scope, status, `canonical` flag) followed by a plain-language description.
 - The index is generated from the tool modules' docstrings, so it cannot drift from the code.
 - Tools are plain Python files in the repo, version-controlled with git.
 - For each quantity (for example, "European option price" or "implied vol"), exactly one saved tool is marked **canonical** and is what tickets use. A new tool for a quantity that already has a canonical tool must agree with it on the reference cases before it can replace it. Replacement is a versioned, logged event.
 
-### 7.5 Testing gate (mandatory before saving)
+### 7.6 Testing gate (mandatory before saving)
 
 A tool is saved only when all of these pass:
 
@@ -261,7 +290,7 @@ A tool is saved only when all of these pass:
 - **Determinism:** identical output for identical inputs and seeds.
 - **Static checks:** type check, lint, and imports limited to an allowlist (numpy, scipy, pandas, polars, and other saved tools).
 
-### 7.6 Docker sandbox
+### 7.7 Docker sandbox
 
 All agent-written code, whether being tested or running as a saved tool, runs in a Docker container with:
 
@@ -273,7 +302,7 @@ All agent-written code, whether being tested or running as a saved tool, runs in
 
 Agent-written code can compute but cannot reach the brokerage account or the execution agent. Results come back as JSON and are schema-validated by the host before use.
 
-### 7.7 Review and runtime safety
+### 7.8 Review and runtime safety
 
 Firas chose automatic saving once the gate passes, with tools flagged for him to skim. Because nothing is reviewed by a human before use, these controls apply:
 
@@ -282,11 +311,11 @@ Firas chose automatic saving once the gate passes, with tools flagged for him to
 - **Demotion propagates:** a demoted tool leaves live use, and every journal entry and open ticket that used it is flagged.
 - **Review queue:** the TUI shows how many saved tools are still `unreviewed` at session start.
 
-### 7.8 Versioning and provenance
+### 7.9 Versioning and provenance
 
 Each result records the tool id, version, content hash, and git commit that produced it, so a past recommendation can be reproduced and audited. The brief's warning stands: **a buggy tool that is saved and then trusted is worse than rewriting each time.** That is why the gate is mandatory and demotion propagates.
 
-### 7.9 Instrument comparison (added; answers brief open question 2)
+### 7.10 Instrument comparison (added; answers brief open question 2)
 
 The quant agent builds the comparison as a saved tool like any other. To keep it auditable, its specification is fixed:
 
@@ -553,7 +582,7 @@ Anything that changes before a cache breakpoint invalidates the rest of the pref
 | --- | --- | --- |
 | Agent tool loops: research fetching, quant search → write → test → repair | Every turn resends the growing conversation; earlier turns are cache hits | Implicit mode, 30-minute lifetime |
 | Edits at the human gate (section 4, step 6) | The rerun repeats context from minutes earlier | 30-minute lifetime |
-| Critic then decision on one run | Both read the same evidence bundle on `gpt-6.2-sol` | Try placing the bundle before agent-specific instructions, with an explicit breakpoint after it. Keep only if measured hits justify it. |
+| Critic then decision on one run | Both use a shared claim ledger; the decision receives critic objections and only decision-relevant evidence detail | Apply the incremental-context policy in 14.2; cache shared stable content only when measured hits justify it. |
 | Evaluation suites (section 17) | Dozens of cases share one prefix within hours | Explicit breakpoint on the stable prefix, 12-hour lifetime, combined with background-request discounts |
 
 **Where it is not used:**
@@ -578,6 +607,68 @@ Anything that changes before a cache breakpoint invalidates the rest of the pref
 
 The TUI reports cost and cache-hit rate per agent. Caching settings live per tier in `config/app.toml`, so they can be tuned without code changes.
 
+### 14.2 Runtime and context efficiency (added)
+
+Efficiency work must preserve the system's evidence, provenance, and no-trade behavior. The host,
+not an agent, enforces the following policies.
+
+1. **Deterministic preflight before expensive fan-out.** After thesis parsing and before research,
+   macro, quant, critic, or decision calls, validate the ticker/instrument universe, snapshot
+   availability and freshness, hard liquidity filters, and basic risk eligibility. A hard failure
+   returns the typed `wait` or `no trade` form with its blocking reason; it does not trigger
+   downstream model calls. This preflight never substitutes for the full validation required for
+   a recommendation.
+
+2. **Claim-scoped, file-backed evidence packets.** Full source evidence remains in its durable
+   record store. During an active conversation, the host writes compact, claim-specific Markdown
+   packets under `workspace/session_context/<run_id>/`: source IDs, short findings, timestamps,
+   direction, and confidence. Agents receive only packets for the claims they are evaluating and
+   can retrieve a source excerpt by ID when necessary. These files are derived context caches,
+   not authority records, and are deleted when the conversation ends or the workspace retention
+   job prunes them.
+
+3. **Incremental critic and decision context.** The critic receives the eligible candidate set
+   and claim packets needed to challenge it. The decision receives the candidate table, claim
+   ledger, and complete objection ledger, plus evidence detail cited by a material objection or
+   otherwise needed to decide. It can retrieve further cited evidence by ID. Neither agent is
+   given the entire research bundle by default.
+
+4. **Option-chain context is filtered by default, complete by request.** The host applies
+   deterministic quote-age, liquidity, expiry, allowed-structure, and other hard filters before
+   preparing model context. It persists the full chain and all exclusions for audit, while the
+   quant and decision agents initially see eligible candidates and concise exclusion summaries.
+   Both agents have an authorized, provenance-logged host tool call to inspect the full validated
+   chain—or a requested strike/expiry slice—when they judge it necessary. This is deterministic
+   retrieval, not a sub-agent: the model selects the scope, while host code validates the request,
+   reads the immutable snapshot, paginates or slices the response, and returns only matching
+   records. The prompt must state that this capability exists; it must not imply that the initial
+   filtered context is complete.
+
+5. **Folder-backed portfolio state and startup diff.** `workspace/portfolio_state/` holds the
+   latest normalized broker portfolio snapshot and a deterministic diff history. At startup, the
+   host fetches fresh broker state, writes the new snapshot, diffs it against the prior one, and
+   recomputes only the dependent portfolio calculations affected by changed holdings, cash, tax
+   lots, or fills (such as concentration and overlap). The broker remains the authority; the
+   folder is a private local cache and audit aid. Reconciliation after execution updates the same
+   state so the next startup has a reliable baseline.
+
+6. **Bounded quant build and repair loops.** For each failed gate, return compact structured
+   diagnostics—test names, failure values, coverage summary, and mutation survivors—rather than
+   raw logs. Cache gate results by tool content hash, cap repair attempts, and return a typed
+   blocked/no-recommendation result once the cap is reached. An unchanged tool never reruns its
+   full gate merely because a later thesis reused it.
+
+7. **Schema-level output budgets.** Typed schemas impose field-level caps for rationale length,
+   citation count, evidence excerpts, and repeated explanation. Agents exchange record IDs and
+   concise findings rather than duplicating source prose. A host validator rejects or truncates
+   excess nonessential prose without removing required evidence IDs or safety fields.
+
+8. **Measure avoided work, not only token totals.** In addition to the metrics in 14.1, record
+   preflight-blocked runs, downstream calls avoided, evidence tokens per claim, option-chain rows
+   filtered before model context, full-chain inspection calls, portfolio calculations reused after
+   startup diffs, quant repair attempts, and gate-cache hits. The TUI reports these by stage so
+   optimizations are kept only when they save cost or latency without reducing evaluation quality.
+
 ## 15. Rollout: recommend-only first
 
 Firas chose not to paper trade. The first week runs in recommend-only mode on his real account.
@@ -585,7 +676,7 @@ Firas chose not to paper trade. The first week runs in recommend-only mode on hi
 - **Week one:** the system gives recommendations only. The execution agent exists in the design but is switched off, with no order-submission access. Firas decides whether to place each order himself.
 - **Logging at recommendation time:** every recommendation is logged when made, with the underlying price and the option bid and ask. After the week, the log shows what would have happened whether or not he took the trade, giving a live track record with no execution risk.
 - **Turning execution on** afterward is a deliberate, separate step, not a rebuild. The human approval gate stays on every order, along with the hard-coded limits in section 9.
-- **Minimum before trusting quant tools on live recommendations:** each tool used must have passed the testing gate (7.5), which includes unit tests against known values such as textbook option prices, put–call parity, and implied-vol round-trips.
+- **Minimum before trusting quant tools on live recommendations:** each tool used must have passed the testing gate (7.6), which includes unit tests against known values such as textbook option prices, put–call parity, and implied-vol round-trips.
 
 ## 16. Roadmap
 
@@ -655,7 +746,7 @@ The brief's phases come first. Later phases are added.
 
 ## 17. Testing and evaluation
 
-- **Quant tools:** tested by the gate (7.5) when they are saved, and checked against runtime bounds on every run.
+- **Quant tools:** tested by the gate (7.6) when they are saved, and checked against runtime bounds on every run.
 - **Human-written code:** unit tests on the hard limits, validation rules, the limit-walk, approval binding, the alert rules, and state transitions.
 - **Fixtures:** frozen snapshots for SNEX (section 2), the stale December 2025 chain, and a thin chain.
 - **Tool-gate tests:** seeded buggy tools must be blocked or demoted. Examples: a wrong sign on a Greek, an off-by-one day count, and a tool that passes its own weak tests.
@@ -680,6 +771,7 @@ The brief's phases come first. Later phases are added.
 | --- | --- |
 | Parquet + DuckDB | Historical prices, corporate actions, earnings dates, chain snapshots. No database server. |
 | Markdown + git | Trade journal, `memory.md`, reports (in `workspace/`, its own private repo, gitignored by the code repo). Also the quant tool index (`quant_tools/INDEX.md`). |
+| Private workspace folders | Run-local Markdown evidence packets in `workspace/session_context/` (retention-pruned) and normalized snapshots/diffs in `workspace/portfolio_state/`. These are derived caches, never the authority for broker state or evidence. |
 | Python files in the repo | Saved quant tools (`quant_tools/library/`) |
 | SQLite (single file) | LangGraph checkpoints, tickets, approvals, execution events, alert state, and the append-only audit log. This is a file, not a server, and holds the records that need transactions and idempotency. |
 
@@ -780,7 +872,7 @@ From the owner question rounds (November 30, 2026):
 
 ## 22. Open questions
 
-The brief's open questions are answered in this plan: claim schema (section 5), instrument choice (7.9), thin chains (section 10), minimum backtest (section 17), tool gate, registry, and sandbox (sections 7 and 9), and decision-agent weighting and testing (section 11).
+The brief's open questions are answered in this plan: claim schema (section 5), instrument choice (7.10), thin chains (section 10), minimum backtest (section 17), tool gate, registry, and sandbox (sections 7 and 9), and decision-agent weighting and testing (section 11).
 
 Still to settle during implementation:
 

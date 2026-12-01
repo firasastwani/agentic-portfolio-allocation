@@ -1,4 +1,4 @@
-"""Docker sandbox runner for all agent-written code (plan 7.6).
+"""Docker sandbox runner for all agent-written code (plan 7.7).
 
 No network, no credentials, non-root, read-only root filesystem except a scratch volume,
 read-only input files, and CPU/memory/wall-time limits. Output is JSON, schema-validated by

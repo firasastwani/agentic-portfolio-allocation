@@ -5,6 +5,18 @@ region = "us"
 # Override the API host, e.g. to point at the Webull UAT sandbox.
 # api_endpoint = ""
 
+# Initial validation thresholds. They are deliberately visible and version-controlled; calibrate
+# them with fixtures and production observations before trusting recommendations.
+[market_data.validation]
+live_max_age_seconds = 120
+closed_analysis_max_age_seconds = 259200
+max_secondary_price_deviation_pct = 0.05
+max_option_spread_pct = 0.20
+min_option_open_interest = 10
+# Temporarily disabled until a second price provider is chosen and wired. Re-enable before a
+# market-data snapshot is allowed to feed a recommendation.
+require_secondary_confirmation = false
+
 # Each tier names a model in LangChain's "provider:model" format, plus optional
 # provider parameters. The provider's API key is read from its usual env var
 # (OPENAI_API_KEY, ANTHROPIC_API_KEY, ...). Choose models by measured accuracy

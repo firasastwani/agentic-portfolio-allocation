@@ -1,4 +1,4 @@
-"""Testing gate a tool must pass before it is saved to the library (plan 7.5)."""
+"""Testing gate a tool must pass before it is saved to either library tier (plan 7.6)."""
 
 from pathlib import Path
 

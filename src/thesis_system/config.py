@@ -69,8 +69,24 @@ class WebullConfig(_Frozen):
     api_endpoint: str | None = None
 
 
+class MarketDataValidationConfig(_Frozen):
+    """Initial thresholds for the deterministic market-data quality gate."""
+
+    live_max_age_seconds: int = Field(default=120, gt=0)
+    closed_analysis_max_age_seconds: int = Field(default=259_200, gt=0)
+    max_secondary_price_deviation_pct: float = Field(default=0.05, gt=0, le=1)
+    max_option_spread_pct: float = Field(default=0.20, gt=0, le=1)
+    min_option_open_interest: int = Field(default=10, ge=0)
+    require_secondary_confirmation: bool = True
+
+
+class MarketDataConfig(_Frozen):
+    validation: MarketDataValidationConfig = MarketDataValidationConfig()
+
+
 class AppConfig(_Frozen):
     webull: WebullConfig = WebullConfig()
+    market_data: MarketDataConfig = MarketDataConfig()
     models: ModelsConfig
 
 
