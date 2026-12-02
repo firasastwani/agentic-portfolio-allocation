@@ -24,6 +24,18 @@ CREATE TABLE IF NOT EXISTS record (
     PRIMARY KEY (kind, id)
 );
 
+CREATE TABLE IF NOT EXISTS monitored_position (
+    ticket_hash TEXT NOT NULL,
+    opened_at TEXT NOT NULL,
+    baseline TEXT NOT NULL,
+    closed_at TEXT,
+    last_at TEXT,
+    last_digest TEXT,
+    PRIMARY KEY(ticket_hash, opened_at)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_position
+ON monitored_position(ticket_hash) WHERE closed_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS ticket (
     id TEXT PRIMARY KEY,
     thesis_id TEXT NOT NULL,

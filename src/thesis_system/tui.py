@@ -10,6 +10,7 @@ from typing import Any, ClassVar
 from dotenv import load_dotenv
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
+from pydantic import ValidationError
 from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import BindingType
@@ -32,7 +33,7 @@ from thesis_system.market_data import (
     WebullMarketData,
 )
 from thesis_system.market_data.validation import MarketDataValidator
-from thesis_system.monitor import PriceObservation, due_reviews, monitor_price
+from thesis_system.monitor import MonitorResult, PriceObservation, check_position, due_reviews
 from thesis_system.quant.generalization import work_once
 from thesis_system.quant.workflow import model_author
 from thesis_system.replay import ReplayCase, replay_context
@@ -71,6 +72,16 @@ def render_ticket(ticket: Ticket) -> str:
                 f"Evidence: {', '.join(d.evidence_ids)}",
             ]
         )
+        for label, level in (
+            ("Target bid", proposal.target_bid),
+            ("Invalidation bid", proposal.invalidation_bid),
+        ):
+            if level is not None:
+                lines.append(f"{label}: {level}")
+        if proposal.exit_rules:
+            lines.append(
+                f"Exit thresholds: {proposal.exit_rules.model_dump_json(exclude_none=True)}"
+            )
         if option := d.option_comparison:
             lines.append(
                 f"{option.contract_symbol}, strike {option.strike}, expiry {option.expiry}, "
@@ -284,17 +295,23 @@ def main() -> None:
         db = workspace / "state.db"
         if not db.is_file():
             parser.error("Monitor workspace must already contain state.db")
-        observation = PriceObservation.model_validate_json(path.read_bytes())
+        store = Store(db)
+        try:
+            observation = PriceObservation.model_validate_json(path.read_bytes())
+        except (OSError, ValidationError):
+            invalid = MonitorResult(status="invalid", reasons=["unreadable_or_invalid_observation"])
+            store.audit("monitor_health", invalid.model_dump(mode="json"))
+            print(invalid.model_dump_json())
+            return
         cfg = load_app_config(Settings.from_env().app_config_path)
-        notice = monitor_price(
-            Store(db),
+        result = check_position(
+            store,
             workspace / "journal",
             observation,
             datetime.now(UTC),
             cfg.market_data.validation,
         )
-        if notice:
-            print(notice.model_dump_json())
+        print(result.model_dump_json())
         return
     if args.generalize_once:
         db = Path(args.generalize_once) / "state.db"

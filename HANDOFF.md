@@ -1,5 +1,34 @@
 # Development handoff
 
+## Manual position lifecycle and offline exit monitoring
+
+The local `--monitor-price` command records manual opens and closes in SQLite. A ticket
+revision and UTC opening instant identify one position. Reopening requires a later instant
+after closure. Within a position, accepted quote times advance monotonically. A repeated
+timestamp with conflicting monitored values produces an invalid health result. SQLite
+serializes lifecycle changes, accepted quotes, notices and health records in a transaction.
+Markdown projections recover from durable notice records on subsequent checks, including
+an in-range observation. Existing target/invalidation notice records retain their projections.
+
+Target, scale-out and invalidation compare the instrument bid. Option expiry, premium loss
+and absolute IV change and the next earnings window are available as typed ticket rules.
+Rules trigger once per opening and level. Actual entry premium and IV are required when their
+respective rules are configured. Missing current earnings or IV appears in the result reasons
+and independent rules still run. The assumptions and local input format are in README.md.
+Unconfigured typed rules are omitted from ticket serialization to preserve approval hashes.
+
+Verified on this checkout with frozen fixtures, a temporary SQLite store and the cached
+Docker test image. `THESIS_TEST_DOCKER=1 .venv/bin/pytest -q` passed all 96 tests in
+35.78 seconds. `.venv/bin/ruff check .` passed. `.venv/bin/mypy src tests` passed across
+83 source files. The option CLI replay exercises stale and wrong contracts, in-range
+projection repair, calendar and threshold equality, conflicts, closure and reopening.
+
+Remaining Phase 5 integration includes batch review of all open positions in the TUI, a
+market-hours scheduler, sourced earnings-date ingestion, external health/notification
+delivery and the observed week of real recommendation journals. The local monitor models
+one open episode per ticket revision; partial fills and independent lots require a separate
+position model. No broker, paid model, trade or external notification was used.
+
 ## Recommendation review controls
 
 Risk policy v3 uses a configurable 120-second maximum portfolio age. The decision uses UTC

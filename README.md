@@ -31,10 +31,21 @@ one eligible job. Independent reference cases must already exist for the special
 and its deterministic foundation ID in `quant_tools/reference_cases/`.
 
 `thesis --monitor-price WORKSPACE OBSERVATION.json` checks one local price observation.
-The JSON contains `ticket_id`, `ticket_hash`, `position_state`, `opened_at`, and a normalized
-`snapshot`. Only an explicitly reported `manual_open` position linked to the reviewed ticket
-can trigger its optional `target_bid` or `invalidation_bid` rule. New notices appear locally
-in the workspace journal and audit log.
+Provide the reviewed `ticket_id`, its `ticket_hash`, a timezone-aware `opened_at` and
+`position_state: "manual_open"`. Submit this once to record the manual opening. Include
+`entry.price` (actual per-unit premium) and `entry.iv` (decimal volatility) at opening
+when the ticket has premium-loss or IV-change rules. Subsequent calls for that opening
+may omit `entry`. Supply a normalized `snapshot` to evaluate it. Close by sending the
+same identifiers with `position_state: "closed"` and an explicit `closed_at`. A new
+opening after that time gets its own rule notices.
+
+The JSON result includes status, reasons and newly triggered notices. Target, invalidation
+and scale-out compare the instrument bid inclusively. Premium loss uses a fraction of
+the paid premium. IV change is the absolute difference in decimal IV (0.10 means ten
+volatility points). Expiry and earnings windows use calendar days, including day zero.
+For earnings rules provide `next_earnings` and `earnings_as_of` verified during the
+current regular session. SQLite records health and first triggers per opening and level.
+Later checks repair missing notice files in `journal/reviews/` from those records.
 
 To check a previously reviewed recommendation for dated invalidation conditions, enter
 `review due` in the TUI, or run `uv run --offline thesis --review-due .replay-workspace`

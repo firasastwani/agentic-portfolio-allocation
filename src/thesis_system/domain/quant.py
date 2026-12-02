@@ -1,9 +1,21 @@
 """Typed, provenance-bearing output from the host-controlled quant coordinator."""
 
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+
+class ExitRules(BaseModel):
+    """Inclusive thresholds. IV is a decimal volatility, days are calendar days."""
+
+    scale_out_bids: list[Annotated[float, Field(gt=0, allow_inf_nan=False)]] = Field(
+        default_factory=list, max_length=16
+    )
+    earnings_days: int | None = Field(default=None, ge=0, strict=True)
+    expiry_days: int | None = Field(default=None, ge=0, strict=True)
+    premium_loss_fraction: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
+    absolute_iv_change: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
 class InstrumentComparison(BaseModel):
@@ -18,6 +30,7 @@ class InstrumentComparison(BaseModel):
     options: str = Field(min_length=1)
     exit_plan: str = Field(min_length=1)
     change_mind: str = Field(min_length=1)
+    exit_rules: ExitRules | None = Field(default=None, exclude_if=lambda value: value is None)
     target_bid: float | None = Field(
         default=None, gt=0, allow_inf_nan=False, exclude_if=lambda v: v is None
     )
@@ -28,6 +41,16 @@ class InstrumentComparison(BaseModel):
 
 class ShareComparison(InstrumentComparison):
     """Long shares at the observed ask."""
+
+    @model_validator(mode="after")
+    def _share_rules(self) -> "ShareComparison":
+        rules = self.exit_rules
+        if rules and any(
+            value is not None
+            for value in (rules.expiry_days, rules.premium_loss_fraction, rules.absolute_iv_change)
+        ):
+            raise ValueError("Expiry, premium loss and IV rules require an option")
+        return self
 
 
 class LongOptionComparison(InstrumentComparison):
