@@ -33,7 +33,25 @@ def test_snex_cli_replays_source_facts_and_unresolved_objections(
                     await pilot.press("enter")
                     await app.workers.wait_for_complete()
                     await pilot.pause()
-                return "\n".join(line.text for line in app.query_one(RichLog).lines)
+                (root,) = (app.settings.workspace / "theses").iterdir()
+                manifest = json.loads((root / "manifest.json").read_bytes())
+                for artifact in manifest["artifacts"]:
+                    if artifact["kind"] != "evidence":
+                        continue
+                    row = json.loads((root / artifact["path"]).read_bytes())
+                    citation = row.get("filing_citation")
+                    if citation:
+                        app.query_one(Input).value = f"excerpt {row['claim_id']} {row['id']}"
+                        await pilot.press("enter")
+                        await pilot.pause()
+                        break
+                else:
+                    pytest.fail("The supplied filing quotation is missing")
+                transcript = "\n".join(line.text for line in app.query_one(RichLog).lines)
+                displayed = " ".join(transcript.split())
+                assert f"{citation['accession']} | {citation['locator']}" in displayed
+                assert citation["quoted_text"] in transcript
+                return transcript
 
         transcript = asyncio.run(scenario())
         assert "Outcome: wait" in transcript and "placed: not_placed" in transcript

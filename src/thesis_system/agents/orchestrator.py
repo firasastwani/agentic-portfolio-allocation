@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from thesis_system.agents.decision import review_vertical_ticket
 from thesis_system.agents.thesis_parser import PROMPT_VERSION, OfflineThesisParser, ThesisParse
 from thesis_system.domain.ladder import ManualLadder
+from thesis_system.domain.macro import MacroProfile, check_current
 from thesis_system.domain.market import MarketSnapshot
 from thesis_system.domain.portfolio import PortfolioContext
 from thesis_system.domain.quant import QuantResult
@@ -226,6 +227,16 @@ def human_gate(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     answer = interrupt({"ticket_id": ticket.id, "question": "approve or reject?"})
     decision: ApprovalDecision = "approved" if answer == "approve" else "rejected"
     now = runtime.context.review_clock()
+    if decision == "approved" and (profile_id := state.get("macro_profile_id")):
+        try:
+            if not runtime.context.macro_source:
+                raise ValueError("Macro observations unavailable.")
+            thesis = store.get_record("thesis", state["thesis_id"], Thesis)
+            prior = store.get_record("macro_profile", profile_id, MacroProfile)
+            check_current(prior, runtime.context.macro_source(thesis), thesis, now)
+        except (KeyError, OSError, ValueError):
+            decision = "rejected"
+            store.audit("macro_review_rejected", {"ticket_id": ticket.id})
     deadline = None
     option = ticket.decision.vertical_comparison or ticket.decision.option_comparison
     if decision == "approved" and (origin := ticket.comparison_provenance):

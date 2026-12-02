@@ -9,6 +9,7 @@ from thesis_system.agents.thesis_parser import ThesisParser
 from thesis_system.config import QuantSandboxConfig, RiskConfig
 from thesis_system.domain.evidence import EvidenceCollectionAgent, ResearchEvidence
 from thesis_system.domain.ladder import ReplayPriceReference
+from thesis_system.domain.macro import MacroProfile
 from thesis_system.domain.portfolio import PortfolioContext
 from thesis_system.domain.thesis import Thesis
 from thesis_system.market_data.pipeline import MarketDataPipeline
@@ -26,6 +27,7 @@ class RunState(TypedDict, total=False):
     claims_confirmed: bool
     market_snapshot_id: str
     research_result_id: str
+    macro_profile_id: str
     macro_result_id: str
     portfolio_snapshot_id: str
     evidence_ids: Annotated[list[str], operator.add]
@@ -52,5 +54,6 @@ class RunContext:
     evidence_source: (
         Callable[[EvidenceCollectionAgent, Thesis], Sequence[ResearchEvidence]] | None
     ) = None
+    macro_source: Callable[[Thesis], MacroProfile] | None = None
     review_clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     replay_price_reference: ReplayPriceReference | None = None

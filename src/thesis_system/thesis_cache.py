@@ -9,9 +9,12 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
+from thesis_system.domain.evidence import ResearchEvidence
+from thesis_system.domain.macro import MacroProfile, check_current
 from thesis_system.domain.market import MarketSnapshot
 from thesis_system.domain.portfolio import PortfolioContext
 from thesis_system.domain.quant import QuantResult
+from thesis_system.domain.thesis import Thesis
 from thesis_system.graph.state import RunContext
 from thesis_system.market_data.pipeline import CollectedMarketData
 from thesis_system.market_data.validation import MarketDataValidationReport
@@ -51,7 +54,8 @@ def write(root: Path, name: str, body: str) -> None:
 RECORDS = (
     ("thesis_id", "thesis", "evidence", ()),
     ("research_result_id", "evidence_collection", "evidence", ("thesis_id",)),
-    ("macro_result_id", "evidence_collection", "macro", ("thesis_id",)),
+    ("macro_profile_id", "macro_profile", "macro", ("thesis_id",)),
+    ("macro_result_id", "evidence_collection", "macro", ("thesis_id", "macro_profile_id")),
     ("evidence_ids", "evidence", "evidence", ("thesis_id",)),
     ("market_snapshot_id", "market_snapshot", "snapshots", ("thesis_id",)),
     ("portfolio_snapshot_id", "portfolio", "snapshots", ("thesis_id",)),
@@ -165,7 +169,7 @@ def save(
                 write(root, name, body)
             elif scoped(root, name).read_text() != body:
                 raise ValueError("Retained record differs from its original projection")
-            live = folder in {"snapshots", "quant", "decisions"}
+            live = kind == "macro_profile" or folder in {"snapshots", "quant", "decisions"}
             artifacts.append(
                 dict(
                     id=rid,
@@ -174,15 +178,21 @@ def save(
                     sha256=digest(body.encode()),
                     archive_hash=archive_hash,
                     created_at=created,
-                    as_of=as_of,
+                    as_of=min(v["as_of"] for v in record["observations"].values())
+                    if kind == "macro_profile"
+                    else as_of,
                     dependencies=[i for dep in dependencies for i in ids(state, dep)],
-                    source_ids=[
+                    source_ids=[v["source_id"] for v in record["observations"].values()]
+                    if kind == "macro_profile"
+                    else [
                         str(record[k])
                         for k in ("claim_id", "source_reference", "snapshot_id")
                         if record.get(k)
                     ],
                     freshness="revalidate_on_open" if live else "source_revision",
-                    invalidators=["market", "portfolio", "policy", "tool"]
+                    invalidators=["expiry", "source_revision", "profile_change"]
+                    if kind == "macro_profile"
+                    else ["market", "portfolio", "policy", "tool"]
                     if live
                     else ["source_revision"],
                     status="needs_revalidation" if live else "valid",
@@ -219,6 +229,11 @@ def save(
         f"\nStage: {stage}\nEvidence packets: {len(packets)}\n"
         f"Ticket: {state.get('ticket_id', 'pending')}\n"
     )
+    if profile_id := state.get("macro_profile_id"):
+        profile = ctx.store.get_record("macro_profile", profile_id, MacroProfile)
+        context += f"Macro: {profile.sector}, {profile.horizon} ({profile_id})\n"
+    else:
+        context += "Macro profile unavailable. Sector-specific conditions require verification.\n"
     refs = json.dumps(pins, indent=2)
     for name, record_ids in (
         ("context.md", [thesis_id, *ids(state, "ticket_id")]),
@@ -321,6 +336,17 @@ def validate(workspace: Path, ctx: RunContext, case: ReplayCase, thesis_id: str)
             ):
                 raise ValueError("Pinned tool unavailable or invalid")
     by_kind = {a["kind"]: a for a in manifest["artifacts"] if a["status"] != "superseded"}
+    macro_sources: list[str] = []
+    if "macro_profile" in by_kind:
+        if not ctx.macro_source:
+            raise ValueError("Refresh unavailable macro observations.")
+        thesis = ctx.store.get_record("thesis", thesis_id, Thesis)
+        prior = ctx.store.get_record("macro_profile", by_kind["macro_profile"]["id"], MacroProfile)
+        fresh_profile = ctx.macro_source(thesis)
+        check_current(prior, fresh_profile, thesis, ctx.review_clock())
+        macro_sources = [row.source_id for row in fresh_profile.observations.values()]
+    elif ctx.macro_source and "ticket" in by_kind:
+        raise ValueError("New macro profile requires a fresh assessment.")
     if "ticket" in by_kind:
         if not ctx.market_data or not ctx.portfolio_source:
             raise ValueError("Independent inputs unavailable")
@@ -372,6 +398,7 @@ def validate(workspace: Path, ctx: RunContext, case: ReplayCase, thesis_id: str)
             thesis_id=thesis_id,
             thread=delta.thread,
             checked_at=ctx.review_clock().isoformat(),
+            revalidated_macro_sources=macro_sources,
             changed=changed,
             reused=[
                 a["id"]
@@ -385,3 +412,19 @@ def validate(workspace: Path, ctx: RunContext, case: ReplayCase, thesis_id: str)
         ),
     )
     return delta
+
+
+def source_excerpt(
+    workspace: Path, ctx: RunContext, thesis_id: str, claim_id: str, eid: str
+) -> str:
+    manifest = load(workspace, ctx, thesis_id)
+    packet = manifest["derived_files"].get(f"evidence/{claim_id}.md")
+    if not packet or eid not in packet["dependencies"]:
+        raise ValueError("Source record is outside the active thesis and claim packet.")
+    row = ctx.store.get_record("evidence", eid, ResearchEvidence)
+    if row.claim_id != claim_id:
+        raise ValueError("Source record claim mismatch.")
+    if citation := row.filing_citation:
+        location = f"{citation.accession} | {citation.locator}"
+        return f"{location} | {citation.quoted_text[:600]} ({row.source_reference})"
+    return f"Recorded finding: {row.statement[:600]} ({row.source_reference})."

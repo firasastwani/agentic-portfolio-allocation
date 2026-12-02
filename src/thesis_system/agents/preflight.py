@@ -89,6 +89,19 @@ def preflight(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         }
     updates.update(positions)
     updates["preflight_reason"] = eligibility({**state, **updates}, ctx)
+    if not updates["preflight_reason"] and ctx.macro_source:
+        thesis = ctx.store.get_record("thesis", state["thesis_id"], Thesis)
+        try:
+            profile = ctx.macro_source(thesis)
+            profile.validate_for(thesis, ctx.review_clock())
+        except OSError:
+            updates["preflight_reason"] = "Refresh unavailable macro observations."
+        except ValueError as error:
+            updates["preflight_reason"] = str(error)
+        else:
+            rid = new_id("macro_profile")
+            ctx.store.put_record("macro_profile", rid, profile)
+            updates["macro_profile_id"] = rid
     return updates
 
 

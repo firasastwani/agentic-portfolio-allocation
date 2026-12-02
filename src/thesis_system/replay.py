@@ -12,6 +12,7 @@ from thesis_system.agents.thesis_parser import ThesisParse
 from thesis_system.config import MarketDataValidationConfig
 from thesis_system.domain.evidence import EvidenceCollectionAgent, ResearchEvidence
 from thesis_system.domain.ladder import ReplayPriceReference
+from thesis_system.domain.macro import MacroProfile
 from thesis_system.domain.market import MarketSnapshot
 from thesis_system.domain.portfolio import PortfolioContext
 from thesis_system.domain.quant import QuantResult, ShareComparison
@@ -31,6 +32,7 @@ class RecordedEvidence(BaseModel):
 
 
 class ReplayCase(BaseModel):
+    macro_profile: MacroProfile | None = None
     price_reference: ReplayPriceReference | None = None
     provenance_note: str | None = Field(
         default=None, max_length=1200, exclude_if=lambda v: v is None
@@ -96,6 +98,11 @@ class ReplayProviders:
             raise ValueError("Replay portfolio mismatch")
         return self.case.portfolio
 
+    def macro_profile(self, thesis: Thesis) -> MacroProfile:
+        if self.case.macro_profile is None:
+            raise ValueError("Macro observations unavailable.")
+        return self.case.macro_profile
+
     def collect(self, agent: EvidenceCollectionAgent, thesis: Thesis) -> list[ResearchEvidence]:
         if self.case.frozen_filings is not None:
             source = PublicSources(
@@ -129,6 +136,7 @@ def replay_context(
         thesis_parser=providers,
         market_data=pipeline,
         portfolio_source=providers.portfolio,
+        macro_source=providers.macro_profile if case.macro_profile else None,
         evidence_source=providers.collect,
         quant_author=None,
         quant_sandbox=None,

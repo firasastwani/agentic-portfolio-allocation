@@ -49,7 +49,7 @@ from thesis_system.workspace import init_workspace, read_memory
 
 HELP = (
     "Type a thesis. Commands: resume <thesis-id>, memory show, review, review due, "
-    "approve, reject. Ctrl+Q quits."
+    "excerpt <claim-id> <evidence-id>, approve, reject. Ctrl+Q quits."
 )
 
 
@@ -182,6 +182,7 @@ class ThesisApp(App[None]):
         self._pending_thread: str | None = None
         self._busy = False
         self._reopened: str | None = None
+        self._active_thesis: str | None = None
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -211,7 +212,20 @@ class ThesisApp(App[None]):
         self._say(f"> {text}")
         if self._busy:
             self._say("A run is in progress.")
+        elif text.startswith("excerpt "):
+            try:
+                _, claim, eid = text.split()
+                if not self._active_thesis:
+                    raise ValueError("Open a thesis first.")
+                self._say(
+                    thesis_cache.source_excerpt(
+                        self.settings.workspace, self.context, self._active_thesis, claim, eid
+                    )
+                )
+            except (OSError, ValueError, KeyError) as error:
+                self._say(f"Excerpt unavailable: {error}")
         elif text.startswith("resume "):
+            self._active_thesis = None
             self._pending_thread = None
             self._reopened = None
             thesis_id = text.removeprefix("resume ").strip()
@@ -269,6 +283,8 @@ class ThesisApp(App[None]):
                     result["__interrupt__"] = snapshot.interrupts
                 self._reopened = thesis_id
                 self._say(f"Resumed {thesis_id} in {thread}.")
+                if "ticket_id" in result:
+                    self._say("Market and portfolio revalidated. Reused the saved draft.")
                 self._finish(result, thread, None)
             except (KeyError, OSError, ValueError) as error:
                 self._say(f"Resume blocked: {error}")
@@ -318,6 +334,7 @@ class ThesisApp(App[None]):
         elif text in ("approve", "reject"):
             self._say("No ticket is awaiting review.")
         else:
+            self._active_thesis = None
             self._reopened = None
             self._start({"raw_thesis": text}, new_id("run"))
 
@@ -350,6 +367,7 @@ class ThesisApp(App[None]):
             self._pending_thread = None
             self._say(error or "Run returned no result.")
             return
+        self._active_thesis = result["thesis_id"]
         self._say(f"Thesis {result['thesis_id']}")
         if "__interrupt__" in result:
             self._pending_thread = thread_id

@@ -23,8 +23,7 @@ cannot stand in for a pinned tool after its inputs change.
 ## Scope
 
 The replay fixture is the offline source of fresh observations. Changed research
-sources require fresh evidence collection. This milestone does not migrate
-historical checkpoints that predate manifests, connect a live resume provider,
-or implement sector-specific macro profiles or cross-thesis imports. The
-project's existing portfolio source determines which position changes can be
-observed.
+sources require fresh evidence collection. See [the offline release note](OFFLINE_RELEASE.md)
+for supported sector profiles, excerpt lookup, and current live-release gaps.
+Historical checkpoint migration and cross-thesis imports remain deferred. The project's
+portfolio source determines which position changes can be observed.
