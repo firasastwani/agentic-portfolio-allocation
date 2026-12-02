@@ -60,6 +60,28 @@ class Claim(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list)
 
 
+IntakeMode = Literal["relaxed", "hands_on"]
+QuestionKey = Literal[
+    "company",
+    "instrument",
+    "direction",
+    "risk_scope",
+    "claim",
+    "horizon",
+    "baseline",
+    "threshold",
+    "research",
+]
+
+
+class IntakeQuestion(BaseModel):
+    key: QuestionKey
+    prompt: str = Field(min_length=1)
+    required: bool
+    choices: list[str] = Field(default_factory=list, max_length=3)
+    suggested_default: str | None = None
+
+
 class Thesis(BaseModel):
     id: str
     raw_text: str
@@ -75,5 +97,7 @@ class Thesis(BaseModel):
     # A parser may deliberately leave an ambiguous assertion out of ``claims``.  Retaining its
     # question makes that omission visible and prevents downstream nodes from guessing.
     clarification_questions: list[str] = Field(default_factory=list)
+    assumptions: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    question: IntakeQuestion | None = Field(default=None, exclude_if=lambda value: value is None)
     parser_model: str
     parser_prompt_version: str

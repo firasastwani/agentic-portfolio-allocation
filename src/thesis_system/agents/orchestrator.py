@@ -10,7 +10,12 @@ from langgraph.types import interrupt
 from pydantic import ValidationError
 
 from thesis_system.agents.decision import review_vertical_ticket
-from thesis_system.agents.thesis_parser import PROMPT_VERSION, OfflineThesisParser, ThesisParse
+from thesis_system.agents.thesis_parser import (
+    PROMPT_VERSION,
+    OfflineThesisParser,
+    ThesisParse,
+    select_question,
+)
 from thesis_system.domain.ladder import ManualLadder
 from thesis_system.domain.macro import MacroProfile, check_current
 from thesis_system.domain.market import MarketSnapshot
@@ -55,6 +60,8 @@ def _materialize_thesis(raw_thesis: str, parsed: ThesisParse, model: str) -> The
         asset_class=parsed.asset_class,
         stated_instrument=parsed.stated_instrument,
         clarification_questions=parsed.clarification_questions,
+        assumptions=parsed.assumptions,
+        question=parsed.question,
         parser_model=model,
         parser_prompt_version=PROMPT_VERSION,
     )
@@ -73,7 +80,15 @@ def parse_thesis(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     assemble = getattr(parser, "assemble", None)
     assembled = assemble(source) if dialogue and assemble else None
     try:
-        parsed = parser.parse(assembled or source)
+        mode = state.get("intake_mode", "relaxed")
+        answered_keys = state.get("answered_keys", [])
+        parse_intake = getattr(parser, "parse_intake", None)
+        if parse_intake is not None:
+            parsed = parse_intake(source, mode, answered_keys)
+        else:
+            parsed = parser.parse(assembled or source)
+            if parsed.question or ("intake_mode" in state and not parsed.clarification_questions):
+                parsed = select_question(parsed, mode, answered_keys)
     except ValidationError as error:
         if not all(e["loc"] == ("tickers",) for e in error.errors()):
             raise
@@ -97,9 +112,9 @@ def parse_thesis(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     reason = ""
     if (
         invalid_symbol
-        or len(thesis.tickers) > 1
+        or (len(thesis.tickers) > 1 and not (thesis.question and thesis.question.key == "company"))
         or thesis.asset_class == "unsupported"
-        or (not thesis.tickers and not thesis.clarification_questions)
+        or (not thesis.tickers and not thesis.clarification_questions and not thesis.question)
     ):
         reason = (
             "Unsupported underlying or ticker universe. Supply one valid US equity or ETF ticker."
@@ -109,7 +124,9 @@ def parse_thesis(state: RunState, runtime: Runtime[RunContext]) -> RunState:
 
 def confirm_claims(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     thesis = runtime.context.store.get_record("thesis", state["thesis_id"], Thesis)
-    ready = bool(thesis.claims and len(thesis.tickers) == 1 and not thesis.clarification_questions)
+    question = thesis.question
+    blocked = question.required if question else bool(thesis.clarification_questions)
+    ready = bool(thesis.claims and len(thesis.tickers) == 1 and not blocked)
     answer = interrupt(
         {
             "stage": "claims",
@@ -123,20 +140,40 @@ def confirm_claims(state: RunState, runtime: Runtime[RunContext]) -> RunState:
             "horizon": thesis.horizon,
             "claims": [claim.model_dump(mode="json") for claim in thesis.claims],
             "clarifications": thesis.clarification_questions,
+            "intake_mode": state.get("intake_mode", "relaxed"),
+            "assumptions": thesis.assumptions,
+            "question": question.model_dump(mode="json")
+            if question and thesis.clarification_questions
+            else None,
+            "blocked_reason": "The previous answer leaves the intended "
+            + question.key.replace("_", " ")
+            + " unclear. Edit the thesis to clarify."
+            if question and blocked and not thesis.clarification_questions
+            else None,
             "ready": ready,
         }
     )
-    if answer == "confirm" and ready:
+    if isinstance(answer, dict) and answer.get("intake_mode") in ("relaxed", "hands_on"):
+        return {"intake_mode": answer["intake_mode"], "claims_confirmed": False}
+    if ready and (answer == "confirm" or (answer == {"skip": True} and question)):
         runtime.context.store.audit("claims_confirmed", {"thesis_id": thesis.id})
         return {"claims_confirmed": True}
     if isinstance(answer, dict) and isinstance(answer.get("edit"), str) and answer["edit"].strip():
-        return {"raw_thesis": answer["edit"].strip(), "dialogue": [], "claims_confirmed": False}
+        return {
+            "raw_thesis": answer["edit"].strip(),
+            "dialogue": [],
+            "answered_keys": [],
+            "claims_confirmed": False,
+        }
     if isinstance(answer, dict) and isinstance(answer.get("reply"), str):
         reply = answer["reply"].strip()
         turns = state.get("dialogue", [])
         if thesis.clarification_questions and len(turns) < 12 and 0 < len(reply) <= 4000:
             questions = thesis.clarification_questions[0][:4000]
             return {
+                "answered_keys": [*state.get("answered_keys", []), question.key]
+                if question
+                else [],
                 "dialogue": [*turns, ("Assistant", questions), ("User", reply)],
                 "claims_confirmed": False,
             }

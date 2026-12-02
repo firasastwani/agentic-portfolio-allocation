@@ -21,7 +21,10 @@ def critique(state: RunState, runtime: Runtime[RunContext]) -> RunState:
             Objection(id=new_id("objection"), severity="fatal", target=target, text=reason)
         )
 
-    if not thesis.claims or thesis.clarification_questions:
+    unresolved = (
+        thesis.question.required if thesis.question else bool(thesis.clarification_questions)
+    )
+    if not thesis.claims or unresolved:
         missing(thesis.id, "The thesis needs clarification before it can be tested.")
     for claim in thesis.claims:
         contrary: dict[str, Objection] = {}

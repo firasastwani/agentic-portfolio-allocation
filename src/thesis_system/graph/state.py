@@ -11,7 +11,7 @@ from thesis_system.domain.evidence import EvidenceCollectionAgent, ResearchEvide
 from thesis_system.domain.ladder import ReplayPriceReference
 from thesis_system.domain.macro import MacroProfile
 from thesis_system.domain.portfolio import PortfolioContext
-from thesis_system.domain.thesis import Thesis
+from thesis_system.domain.thesis import IntakeMode, Thesis
 from thesis_system.market_data.pipeline import MarketDataPipeline
 from thesis_system.quant.registry import LIBRARY_ROOT
 from thesis_system.quant.workflow import Author
@@ -21,6 +21,8 @@ from thesis_system.storage import Store
 class RunState(TypedDict, total=False):
     """Graph state holds IDs only; full records live in the store (plan section 3.4)."""
 
+    intake_mode: IntakeMode
+    answered_keys: list[str]
     dialogue: list[tuple[str, str]]
     raw_thesis: str
     thesis_id: str
