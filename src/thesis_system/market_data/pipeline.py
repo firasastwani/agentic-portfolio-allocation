@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
+from thesis_system.config import MarketDataValidationConfig
 from thesis_system.domain.market import MarketSnapshot
 from thesis_system.market_data.session import UsEquityMarketCalendar, UsEquitySession
 from thesis_system.market_data.snapshots import SnapshotArchive, ValidationArchiveRecord
@@ -71,6 +72,17 @@ class MarketDataPipeline:
         self, snapshot: MarketSnapshot, report: MarketDataValidationReport
     ) -> str:
         return self._archive.verify(snapshot, report)
+
+    @property
+    def validation_policy(self) -> MarketDataValidationConfig:
+        return self._validator.policy
+
+    def current_for_pricing(self, snapshot: MarketSnapshot, now: datetime) -> bool:
+        session = self._calendar.session_at(now)
+        report = self._validator.validate(
+            snapshot, now=now, market_is_open=session.market_is_open, purpose="pricing"
+        )
+        return session.market_is_open and report.usable_for_pricing
 
     def pricing_symbols(self, snapshot: MarketSnapshot, now: datetime) -> set[str]:
         session = self._calendar.session_at(now)

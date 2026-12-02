@@ -204,6 +204,25 @@ class Store:
                 )
             return bool(inserted)
 
+    def scoped_record_body(self, kind: str, record_id: str) -> tuple[str, str]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT body, created_at FROM record WHERE kind=? AND id=?", (kind, record_id)
+            ).fetchone()
+        if row is None:
+            raise ValueError("Referenced record is missing")
+        return str(row[0]), str(row[1])
+
+    def manifest_digest(self, thesis_id: str) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT json_extract(payload,'$.digest') FROM audit_event "
+                "WHERE kind='thesis_manifest' AND json_extract(payload,'$.thesis_id')=? "
+                "ORDER BY id DESC LIMIT 1",
+                (thesis_id,),
+            ).fetchone()
+        return str(row[0]) if row else None
+
     def get_record(self, kind: str, record_id: str, model: type[M]) -> M:
         with self._connect() as conn:
             row = conn.execute(

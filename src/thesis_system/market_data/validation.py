@@ -45,6 +45,10 @@ class MarketDataValidator:
     def __init__(self, cfg: MarketDataValidationConfig) -> None:
         self._cfg = cfg
 
+    @property
+    def policy(self) -> MarketDataValidationConfig:
+        return self._cfg
+
     def quote_deadline(self, as_of: datetime) -> datetime:
         return as_of + timedelta(seconds=self._cfg.live_max_age_seconds)
 

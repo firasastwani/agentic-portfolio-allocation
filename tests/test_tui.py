@@ -153,3 +153,129 @@ def test_share_draft_and_planted_flaws(tmp_path: Path, scenario: str, outcome: s
     if scenario == "multiple":
         assert "1 shares at limit 100" in transcript
         assert "Max loss: 31" in transcript
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "none",
+        "clock",
+        "portfolio",
+        "artifact",
+        "policy",
+        "missing",
+        "demoted",
+        "pin_tamper",
+        "replacement",
+        "fresh_quote",
+        "research",
+    ],
+)
+def test_offline_resume_at_ticket(
+    tmp_path: Path, change: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    config = REPO_ROOT / "config"
+    policy = tmp_path / "risk.toml"
+    policy.write_bytes((config / "risk.toml").read_bytes())
+    settings = Settings(tmp_path, policy, config / "app.toml")
+    fixture = REPO_ROOT / "tests/fixtures/replay/supported_shares.json"
+    case = ReplayCase.model_validate_json(fixture.read_bytes())
+
+    async def session(app: ThesisApp, commands: list[str]) -> str:
+        async with app.run_test() as pilot:
+            for command in commands:
+                app.query_one(Input).value = command
+                await pilot.press("enter")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+            return "\n".join(line.text for line in app.query_one(RichLog).lines)
+
+    first = ThesisApp(settings, replay=case)
+    from dataclasses import replace
+
+    from pydantic import BaseModel
+
+    from tests.test_quant_lifecycle import SOURCE
+    from thesis_system.domain.quant import QuantResult
+    from thesis_system.quant.registry import entries
+    from thesis_system.storage import Store
+
+    library = tmp_path / "library"
+    module = library / "general/echo.py"
+    if change in {"demoted", "pin_tamper", "replacement"}:
+        module.parent.mkdir(parents=True)
+        module.write_text(SOURCE)
+        (entry,) = entries(library)
+        first.context = replace(first.context, quant_library=library)
+        first.context.store.audit(
+            "tool_promoted",
+            dict(
+                tool_id=entry.id,
+                version=entry.version,
+                content_hash=entry.content_hash,
+                gate_evidence_hash="fixture-gate",
+            ),
+        )
+        original = Store.put_record
+
+        def record(store: Store, kind: str, rid: str, value: BaseModel) -> None:
+            if isinstance(value, QuantResult):
+                value.tool_ids = [entry.id]
+                value.tool_versions = {entry.id: entry.version}
+                value.tool_hashes = {entry.id: entry.content_hash}
+                value.gate_evidence_hashes = {entry.id: "fixture-gate"}
+            original(store, kind, rid, value)
+
+        monkeypatch.setattr(Store, "put_record", record)
+    asyncio.run(session(first, [case.raw_thesis, "confirm"]))
+    (root,) = (tmp_path / "theses").iterdir()
+    manifest = json.loads((root / "manifest.json").read_bytes())
+    ticket = next(a["id"] for a in manifest["artifacts"] if a["kind"] == "ticket")
+    if change == "none":
+        # A second independent run may be newer and have the same ticker and thesis text.
+        asyncio.run(session(ThesisApp(settings, replay=case), [case.raw_thesis, "confirm"]))
+    elif change == "clock":
+        case.observed_at += timedelta(days=1)
+    elif change == "portfolio":
+        case.portfolio.equity += 1
+    elif change == "fresh_quote":
+        case.snapshot.underlying.ask = 101
+    elif change == "research":
+        case.evidence[0].item.statement = "Revised source"
+    elif change == "artifact":
+        (root / "context.md").write_text("untrusted summary")
+    elif change == "missing":
+        next((tmp_path / "snapshots/market").glob("*.validation.json")).unlink()
+    elif change == "demoted":
+        module.write_text(SOURCE.replace('status = "unreviewed"', 'status = "demoted"'))
+    elif change == "pin_tamper":
+        next((library / "versions").glob("*/tool.py")).write_text("modified")
+    elif change == "replacement":
+        module.write_text(SOURCE.replace("version = 1", "version = 2"))
+    elif change == "policy":
+        policy.write_text(policy.read_text().replace("version = 4", "version = 5"))
+    reopened = ThesisApp(settings, replay=case)
+    reopened.context = replace(reopened.context, quant_library=library)
+    transcript = asyncio.run(session(reopened, ["resume " + root.name, "reject"]))
+    if change in {"none", "replacement"}:
+        assert f"Resumed {root.name} in {manifest['thread']}" in transcript
+        assert reopened.context.store.latest_review(ticket) == "rejected"
+    elif change in {"portfolio", "policy", "fresh_quote"}:
+        assert "Reused thesis research" in transcript
+        updated = json.loads((root / "manifest.json").read_bytes())
+        (active_ticket,) = [
+            a["id"]
+            for a in updated["artifacts"]
+            if a["kind"] == "ticket" and a["status"] != "superseded"
+        ]
+        assert updated["thread"] == manifest["thread"] and active_ticket != ticket
+        assert reopened.context.store.latest_review(active_ticket) == "rejected"
+        assert reopened.context.store.latest_review(ticket) is None
+        assert [a["id"] for a in updated["artifacts"] if a["kind"] == "evidence"] == [
+            a["id"] for a in manifest["artifacts"] if a["kind"] == "evidence"
+        ]
+    else:
+        assert "Resume blocked" in transcript
+        assert reopened.context.store.latest_review(ticket) is None

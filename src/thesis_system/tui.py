@@ -5,10 +5,12 @@ import os
 import sqlite3
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 from dotenv import load_dotenv
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.runtime import Runtime
 from langgraph.types import Command
 from pydantic import ValidationError
 from textual import work
@@ -16,7 +18,9 @@ from textual.app import App, ComposeResult
 from textual.binding import BindingType
 from textual.widgets import Footer, Header, Input, RichLog
 
+from thesis_system import thesis_cache
 from thesis_system.agents.public_sources import PublicSources
+from thesis_system.agents.quant import quant
 from thesis_system.agents.thesis_parser import LangChainThesisParser
 from thesis_system.batch_review import review_positions
 from thesis_system.brokers.portfolio import WebullPortfolio
@@ -24,7 +28,7 @@ from thesis_system.brokers.webull import WebullCredentials, api_client, data_cli
 from thesis_system.config import Settings, load_app_config, load_risk_config
 from thesis_system.domain.ticket import DISCLAIMER, Ticket
 from thesis_system.graph.build import build_graph
-from thesis_system.graph.state import RunContext
+from thesis_system.graph.state import RunContext, RunState
 from thesis_system.ids import new_id
 from thesis_system.market_data import (
     HistoricalCache,
@@ -41,7 +45,10 @@ from thesis_system.replay import ReplayCase, replay_context
 from thesis_system.storage import Store
 from thesis_system.workspace import init_workspace, read_memory
 
-HELP = "Type a thesis. Commands: memory show, review, review due, approve, reject. Ctrl+Q quits."
+HELP = (
+    "Type a thesis. Commands: resume <thesis-id>, memory show, review, review due, "
+    "approve, reject. Ctrl+Q quits."
+)
 
 
 def render_ticket(ticket: Ticket) -> str:
@@ -168,6 +175,7 @@ class ThesisApp(App[None]):
         self._can_confirm = False
         self._pending_thread: str | None = None
         self._busy = False
+        self._reopened: str | None = None
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -195,6 +203,62 @@ class ThesisApp(App[None]):
         self._say(f"> {text}")
         if self._busy:
             self._say("A run is in progress.")
+        elif text.startswith("resume "):
+            self._pending_thread = None
+            self._reopened = None
+            thesis_id = text.removeprefix("resume ").strip()
+            try:
+                if self.replay is None:
+                    raise ValueError("Offline replay inputs required")
+                delta = thesis_cache.validate(
+                    self.settings.workspace, self.context, self.replay, thesis_id
+                )
+                thread = delta.thread
+                config: RunnableConfig = {"configurable": {"thread_id": thread}}
+                snapshot = self.graph.get_state(config)
+                if snapshot.values.get("thesis_id") != thesis_id:
+                    raise ValueError("Checkpoint scope mismatch")
+                result = dict(snapshot.values)
+                manifest = thesis_cache.load(self.settings.workspace, self.context, thesis_id)
+                if manifest["checkpoint"] != thesis_cache.checkpoint(result):
+                    raise ValueError("Checkpoint differs from saved thesis")
+                if delta.changed and "ticket_id" in result:
+                    if not snapshot.interrupts or self.context.store.latest_review(
+                        result["ticket_id"]
+                    ):
+                        raise ValueError("Reviewed ticket inputs changed")
+                    updates: RunState = {}
+                    if delta.market:
+                        fresh = delta.market
+                        self.context.store.put_record(
+                            "market_snapshot", fresh.snapshot.id, fresh.snapshot
+                        )
+                        self.context.store.put_record(
+                            "market_validation", fresh.snapshot.id, fresh.report
+                        )
+                        updates["market_snapshot_id"] = fresh.snapshot.id
+                    if delta.portfolio:
+                        pid = new_id("portfolio")
+                        self.context.store.put_record("portfolio", pid, delta.portfolio)
+                        updates["portfolio_snapshot_id"] = pid
+                    state = cast(RunState, result | dict(updates))
+                    runtime = Runtime(context=self.context)
+                    calculate = (
+                        self.replay.replay_quant if self.replay.recorded_comparison else quant
+                    )
+                    updates.update(calculate(state, runtime))
+                    self.graph.update_state(config, updates, as_node="quant")
+                    self._reopened = thesis_id
+                    self._say("Inputs changed. Reused thesis research and recalculated the draft.")
+                    self._start(None, thread)
+                    return
+                if snapshot.interrupts:
+                    result["__interrupt__"] = snapshot.interrupts
+                self._reopened = thesis_id
+                self._say(f"Resumed {thesis_id} in {thread}.")
+                self._finish(result, thread, None)
+            except (KeyError, OSError, ValueError) as error:
+                self._say(f"Resume blocked: {error}")
         elif text == "memory show":
             self._say(read_memory(self.settings.workspace))
         elif text == "review":
@@ -222,12 +286,26 @@ class ThesisApp(App[None]):
                         "Use edit followed by the complete revised thesis, or confirm when ready."
                     )
             elif text in ("approve", "reject"):
+                if self._reopened and self.replay:
+                    try:
+                        delta = thesis_cache.validate(
+                            self.settings.workspace, self.context, self.replay, self._reopened
+                        )
+                        if delta.changed:
+                            raise ValueError(
+                                "Inputs changed. Reopen the thesis to refresh its draft."
+                            )
+                    except (KeyError, ValueError, OSError) as error:
+                        self._pending_thread = None
+                        self._say(f"Resume blocked: {error}")
+                        return
                 self._start(Command(resume=text), self._pending_thread)
             else:
                 self._say("A ticket is awaiting review: type approve or reject.")
         elif text in ("approve", "reject"):
             self._say("No ticket is awaiting review.")
         else:
+            self._reopened = None
             self._start({"raw_thesis": text}, new_id("run"))
 
     def _start(self, payload: Any, thread_id: str) -> None:
@@ -243,6 +321,9 @@ class ThesisApp(App[None]):
                 context=self.context,
                 durability="sync",
             )
+            thesis_cache.save(
+                self.settings.workspace, self.context, dict(result), thread_id, self.replay
+            )
         except Exception as e:
             self.call_from_thread(
                 self._finish, None, thread_id, f"Run failed ({type(e).__name__})."
@@ -256,6 +337,7 @@ class ThesisApp(App[None]):
             self._pending_thread = None
             self._say(error or "Run returned no result.")
             return
+        self._say(f"Thesis {result['thesis_id']}")
         if "__interrupt__" in result:
             self._pending_thread = thread_id
             payload = result["__interrupt__"][0].value
