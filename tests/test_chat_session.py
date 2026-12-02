@@ -279,7 +279,7 @@ def test_initial_question_survives_background_switch(
             assert app.history.transcript(session_a).count("QUESTION 1\n" + question) == 1
             assert "private" not in "\n".join(app.history.transcript(session_a))
             snapshot = app.graph.get_state({"configurable": {"thread_id": session_a}})
-            assert snapshot.interrupts[0].value["clarifications"] == [question, "What horizon?"]
+            assert snapshot.interrupts[0].value["clarifications"] == [question]
             assert "1/2 requests unreported" in app.history.usage(session_a)
             await pilot.press("ctrl+r", "down", "enter")
             await pilot.pause()

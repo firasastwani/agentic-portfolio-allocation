@@ -623,3 +623,8 @@ uv run pytest          # 73 tests
 uv run ruff check .
 uv run mypy src tests
 ```
+
+## 2026-12-02 · Terminal interaction and clarification modes
+
+- Use the full terminal width for conversation, composer, and footer. Terminal paste preserves multiline drafts until Enter. F4 copies selected output, the current notebook section, or the latest answer. Local macOS uses pbcopy. Other terminals can accept OSC 52 or use native selection and Copy.
+- Use /mode before submitting a thesis or during claim review to switch between Relaxed (default) and Hands-on. Reopening a saved chat restores its mode. Relaxed proceeds with labeled assumptions for minor uncertainties. Hands-on can offer a consequential optional question. Enter a numbered choice, write your own answer, or use /skip to start research with the displayed assumptions. Required ambiguities still need an answer or /edit. Research confirmation does not approve a ticket.

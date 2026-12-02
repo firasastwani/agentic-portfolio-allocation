@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 from contextvars import ContextVar
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -17,11 +19,14 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 from pydantic import ValidationError
+from rich.cells import cell_len
 from rich.text import Text
-from textual import work
+from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.screen import ModalScreen
+from textual.selection import Selection
+from textual.strip import Strip
 from textual.widgets import Footer, Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
@@ -194,6 +199,52 @@ def render_ticket(ticket: Ticket) -> str:
     return "\n".join(lines)
 
 
+class ThesisInput(Input):
+    """Keep pasted line breaks in the draft and mark them in the single-line editor."""
+
+    def _on_paste(self, event: events.Paste) -> None:
+        event.stop()
+        event.prevent_default()
+        if event.text:
+            self.replace(event.text.replace("\r\n", "\n").replace("\r", "\n"), *self.selection)
+
+    def _position_to_cell(self, position: int) -> int:
+        return cell_len(self._value.plain[:position].expandtabs(4))
+
+    @property
+    def _value(self) -> Text:
+        return Text(self.value.replace("\n", "↵"), no_wrap=True, overflow="ignore", end="")
+
+
+class TranscriptLog(RichLog):
+    ALLOW_SELECT = True
+
+    def get_selection(self, selection: Selection) -> tuple[str, str]:
+        first = selection.start.y if selection.start else 0
+        last = selection.end.y if selection.end else len(self.lines) - 1
+        lines = [line.text for line in self.lines[first : last + 1]]
+        if lines:
+            if selection.end and last < len(self.lines):
+                lines[-1] = lines[-1][: selection.end.x]
+            if selection.start:
+                lines[0] = lines[0][selection.start.x :]
+        return "\n".join(lines), "\n"
+
+    def render_line(self, y: int) -> Strip:
+        x, top = self.scroll_offset
+        row = top + y
+        strip = super().render_line(y)
+        if self.text_selection and (span := self.text_selection.get_span(row)):
+            start, end = span
+            left = max(0, start - x)
+            right = strip.cell_length if end < 0 else max(left, end - x)
+            style = self.screen.get_component_rich_style("screen--selection")
+            strip = Strip.join(
+                [strip.crop(0, left), strip.crop(left, right).apply_style(style), strip.crop(right)]
+            )
+        return strip.apply_offsets(x, row)
+
+
 class DetailScreen(ModalScreen[None]):
     AUTO_FOCUS = "OptionList"
     BINDINGS: ClassVar[list[BindingType]] = [("escape", "dismiss", "Back")]
@@ -203,9 +254,11 @@ class DetailScreen(ModalScreen[None]):
         self.sections = sections
 
     def compose(self) -> ComposeResult:
-        yield Static("Review notebook  ·  ↑↓ select  ·  Tab to scroll  ·  Esc back", id="legend")
+        yield Static(
+            "Review notebook  ·  ↑↓ select  ·  Tab to scroll  ·  F4 copy  ·  Esc back", id="legend"
+        )
         yield OptionList(*(Option(Text(title)) for title in self.sections))
-        yield RichLog(wrap=True, min_width=1, auto_scroll=False)
+        yield TranscriptLog(wrap=True, min_width=1, auto_scroll=False)
 
     def on_mount(self) -> None:
         self.query_one(OptionList).highlighted = 0
@@ -228,6 +281,8 @@ def claim_sections(payload: dict[str, Any]) -> dict[str, str]:
             f"{answered + i}. {'Current' if i == 1 else 'Open'}  ·  {q}"
             for i, q in enumerate(questions, 1)
         )
+    if assumptions := payload.get("assumptions"):
+        sections["Working assumptions"] = "\n".join(f"• {item}" for item in assumptions)
     for index, claim in enumerate(payload["claims"], 1):
         rows = [claim["statement"]]
         for key, heading in (
@@ -322,8 +377,8 @@ class ThesisApp(App[None]):
     Screen { background: #101820; align-horizontal: center; }
     #mast { width: 100%; height: 1; background: #20323c; color: #c4ece3; padding: 0 2;
         text-style: bold; }
-    RichLog { width: 100%; max-width: 88; height: 1fr; padding: 0 2; background: #101820; }
-    #active, #usage, #action, Input { width: 100%; max-width: 88; }
+    RichLog { width: 100%; height: 1fr; padding: 0 2; background: #101820; }
+    #active, #usage, #action, Input { width: 100%; }
     #action { height: auto; max-height: 6; border-left: thick #77bba8;
         padding: 0 2; color: #9de5cd; text-style: bold; }
     DetailScreen OptionList { height: 22%; min-height: 3; max-height: 6; }
@@ -331,11 +386,14 @@ class ThesisApp(App[None]):
     #active { height: auto; max-height: 30%; padding: 0 1; color: $accent; overflow-y: auto; }
     #usage { height: 1; padding: 0 1; color: $text-muted; }
     Input { height: 3; }
+    Footer { width: 100%; }
+    .compact RichLog, .compact #mast, .compact #action { padding: 0 1; }
     """
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+n", "new_chat", "New", priority=True),
         Binding("ctrl+r", "switch_chat", "Chats", priority=True),
         ("f2", "details", "Details"),
+        Binding("f4", "copy_answer", "Copy", priority=True),
         ("f3", "confirm_thesis", "Confirm thesis"),
         ("f1", "help", "Help"),
         ("escape", "cancel_draft", "Cancel draft"),
@@ -357,15 +415,20 @@ class ThesisApp(App[None]):
         mode = ("replay:" + replay.model_dump_json()) if replay else str(configure_market_data)
         self._scope = hashlib.sha256(mode.encode()).hexdigest()[:16]
         self._showing_commands = False
+        self._mode = "relaxed"
+        self._choices: list[str] = []
+        self._optional = False
         self._session: str | None = None
         self._working_turn: tuple[str, str] | None = None
         self._activity = ""
+        self._draft_modes: dict[str, str] = {}
         self._composers: dict[str, str] = {}
         self._submission_id: str | None = None
         self._cancel = Event()
         self._streaming = False
         self._draft = ""
         self._sections: dict[str, str] = {}
+        self._latest_answer = ""
         self._current_question = ""
 
         self._open_tickets: set[str] = set()
@@ -427,12 +490,15 @@ class ThesisApp(App[None]):
 
     def compose(self) -> ComposeResult:
         yield Static("THESIS DESK   /   Recommend only", id="mast")
-        yield RichLog(wrap=True, markup=False, min_width=1)
+        yield TranscriptLog(wrap=True, markup=False, min_width=1)
         yield Static("", id="active", markup=False)
-        yield Static("New chat · /help", id="usage", markup=False)
+        yield Static("Relaxed · /mode · New chat · /help", id="usage", markup=False)
         yield Static("Start a thesis", id="action", markup=False)
-        yield Input(placeholder="Describe your investment thesis…")
+        yield ThesisInput(placeholder="Describe your investment thesis…")
         yield Footer()
+
+    def on_resize(self, event: events.Resize) -> None:
+        self.screen_stack[0].set_class(event.size.width < 72, "compact")
 
     def on_mount(self) -> None:
         self._say(DISCLAIMER)
@@ -457,6 +523,8 @@ class ThesisApp(App[None]):
             log.write(Text(self._current_question, style="italic"))
             log.write("")
             self._current_question = ""
+        if not body.startswith("> "):
+            self._latest_answer = body
         if body.startswith("QUESTION ") and "\n" in body:
             self._current_question = body
             return
@@ -483,6 +551,7 @@ class ThesisApp(App[None]):
         log.write("")
 
     def _restore_history(self, session: str) -> None:
+        self._latest_answer = ""
         legacy: list[str] = []
         self._sections.clear()
         self._current_question = ""
@@ -506,6 +575,28 @@ class ThesisApp(App[None]):
         if legacy:
             self._sections["Saved claim review"] = "\n\n".join(legacy)
             self._write_message("THESIS REVIEW\nSaved claim review  ·  F2 to inspect")
+
+    def action_copy_answer(self) -> None:
+        value = self.screen.get_selected_text()
+        if not value and isinstance(self.screen, DetailScreen):
+            index = self.screen.query_one(OptionList).highlighted
+            if index is not None:
+                title = list(self.screen.sections)[index]
+                value = title + "\n" + self.screen.sections[title]
+        elif not value and self.screen is self.screen_stack[0]:
+            value = self._latest_answer
+        if not value:
+            self.notify("No output to copy.")
+            return
+        if sys.platform == "darwin" and not os.environ.get("SSH_CONNECTION"):
+            try:
+                subprocess.run(["/usr/bin/pbcopy"], input=value.encode(), check=True, timeout=2)
+                self.notify("Copied to clipboard.")
+                return
+            except (OSError, subprocess.SubprocessError):
+                pass
+        self.copy_to_clipboard(value)
+        self.notify("Clipboard request sent to terminal.")
 
     def action_details(self) -> None:
         if self._sections:
@@ -540,19 +631,30 @@ class ThesisApp(App[None]):
         self.refresh_bindings()
 
     def _claim_prompt(self, payload: dict[str, Any]) -> None:
+        self._mode = payload.get("intake_mode", "relaxed")
+        self._refresh_status()
+        question = payload.get("question") or {}
+        self._choices = question.get("choices", [])
+        self._optional = bool(question and not question["required"] and payload["ready"])
         questions = payload["clarifications"]
         if questions and payload.get("reply_available"):
             answered = payload.get("answered", 0)
+            options = " · ".join(f"{i}. {v}" for i, v in enumerate(self._choices, 1))
+            hint = "Optional · /skip to research with assumptions" if self._optional else "Required"
             self._prompt(
-                f"QUESTION {answered + 1}   /   {len(questions)} open\n{questions[0]}",
-                "Answer this question…",
+                f"QUESTION {answered + 1}   /   {hint}\n{questions[0]}"
+                + ("\n" + options if options else ""),
+                "Enter a choice or your own answer…",
             )
         elif payload["ready"]:
             self._prompt(
                 "Ready for research  ·  F3 confirm thesis", "Type confirm or /edit to revise"
             )
         else:
-            self._prompt("Draft needs revision", "Type /edit to revise the thesis")
+            self._prompt(
+                payload.get("blocked_reason") or "Draft needs revision",
+                "Type /edit to revise the thesis",
+            )
 
     def _say(self, text: str) -> None:
         self._write_message(text)
@@ -560,8 +662,13 @@ class ThesisApp(App[None]):
             self.history.append(self._session, text, self._submission_id)
 
     def action_help(self) -> None:
-        self.screen_stack[0].query_one(RichLog).write(
-            "/new · /resume or /switch · /edit · /status · /cancel · /retry · /help\n" + HELP
+        self._write_message(
+            "/mode toggles Relaxed or Hands-on · /skip continues optional review with assumptions\n"
+            "/new · /resume or /switch · /edit · /status · /cancel · /retry · /help\n"
+            "Paste with your terminal shortcut. ↵ marks a pasted newline. Enter sends.\n"
+            "Drag over output and press F4 to copy. Without a selection, F4 copies the latest "
+            "answer or current detail. If clipboard forwarding is disabled, use your terminal's "
+            "selection override and Copy command.\n" + HELP
         )
 
     def action_new_chat(self) -> None:
@@ -572,8 +679,11 @@ class ThesisApp(App[None]):
         if not self._session and composer.value:
             self._session = self._scope + "_" + new_id("run")
         if self._session:
+            self._draft_modes[self._session] = self._mode
             self._composers[self._session] = composer.value
         self._session = session
+        self._mode = self._draft_modes.get(session, "relaxed")
+        self._latest_answer = ""
         self._sections = {}
         self._current_question = ""
         self._prompt("Start a thesis", "Describe your investment thesis…")
@@ -599,18 +709,18 @@ class ThesisApp(App[None]):
         if sessions:
             self.push_screen(ChatPicker(sessions), self._open_session)
         else:
-            self.screen_stack[0].query_one(RichLog).write("No saved chats yet.")
+            self._write_message("No saved chats yet.")
 
     def _open_session(self, session: str | None) -> None:
         if not session:
             return
         self._select_chat(session)
-        log = self.screen_stack[0].query_one(RichLog)
         self._restore_history(session)
         if self._working_turn and self._working_turn[0] == session:
             self._prompt("Research in progress", "Wait for the current turn…")
             return
         snapshot = self.graph.get_state({"configurable": {"thread_id": session}})
+        self._mode = snapshot.values.get("intake_mode", self._mode)
         self._active_thesis = snapshot.values.get("thesis_id")
         if snapshot.interrupts and session.startswith(self._scope + "_"):
             payload = snapshot.interrupts[0].value
@@ -627,9 +737,11 @@ class ThesisApp(App[None]):
                 self._claim_review = False
                 self._prompt("Ticket review", "Type approve or reject")
             elif self._active_thesis and self.replay:
-                log.write(f"To revalidate this ticket, enter resume {self._active_thesis}.")
+                self._write_message(
+                    f"To revalidate this ticket, enter resume {self._active_thesis}."
+                )
             else:
-                log.write("Historical ticket. Start a new thesis for a fresh review.")
+                self._write_message("Historical ticket. Start a new thesis for a fresh review.")
         elif snapshot.values.get("closed_session"):
             self._prompt("Assessment complete  ·  No action", "Describe your next thesis…")
         elif snapshot.next == ("parse_thesis",):
@@ -638,11 +750,16 @@ class ThesisApp(App[None]):
 
     def action_status(self) -> None:
         details = self.history.usage(self._session) if self._session else "New chat"
-        self.screen_stack[0].query_one(RichLog).write(details)
+        self._write_message(details)
 
     def _refresh_status(self) -> None:
         details = self.history.usage(self._session) if self._session else "New chat"
-        self.screen_stack[0].query_one("#usage", Static).update(details + " · /help")
+        self.screen_stack[0].query_one("#usage", Static).update(
+            ("Hands-on" if self._mode == "hands_on" else "Relaxed")
+            + " · /mode · "
+            + details
+            + " · /help"
+        )
 
     def _stage(self, name: str) -> None:
         self.call_from_thread(self._show_stage, _turn.get(), name)
@@ -685,6 +802,8 @@ class ThesisApp(App[None]):
         if event.value.startswith("/"):
             commands = (
                 "/new",
+                "/mode",
+                *(("/skip",) if self._claim_review and self._optional else ()),
                 "/resume",
                 "/switch",
                 "/edit",
@@ -704,9 +823,38 @@ class ThesisApp(App[None]):
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self._submission_id = new_id("turn")
-        text = event.value.strip()
+        text = event.value
+        if text.strip().startswith("/") or text.strip() in {
+            "review",
+            "review due",
+            "memory show",
+            "confirm",
+            "approve",
+            "reject",
+        }:
+            text = text.strip()
         event.input.clear()
-        if not text:
+        if not text.strip():
+            return
+        if text == "/mode":
+            if self._busy or (self._active_thesis and not self._claim_review):
+                self._write_message("Change intake mode in a new chat or during thesis review.")
+                return
+            mode = "hands_on" if self._mode == "relaxed" else "relaxed"
+            if self._pending_thread and self._claim_review:
+                self._start(Command(resume={"intake_mode": mode}), self._pending_thread)
+            else:
+                self._mode = mode
+                self._refresh_status()
+            return
+        if text in ("/skip", "/continue"):
+            if self._pending_thread and self._claim_review and self._optional and not self._busy:
+                self._say("> " + text)
+                self._start(Command(resume={"skip": True}), self._pending_thread)
+            else:
+                self._write_message(
+                    "Continue with assumptions is available for optional questions."
+                )
             return
         if text == "/edit":
             if (
@@ -723,7 +871,7 @@ class ThesisApp(App[None]):
                 if snapshot.next == ("parse_thesis",) and not snapshot.interrupts:
                     self._start(None, self._session)
                     return
-            self.screen_stack[0].query_one(RichLog).write("No unfinished draft to retry.")
+            self._write_message("No unfinished draft to retry.")
             return
         actions = {
             "/new": self.action_new_chat,
@@ -752,7 +900,7 @@ class ThesisApp(App[None]):
                 self.action_new_chat()
         if self._busy:
             event.input.value = text
-            self.screen_stack[0].query_one(RichLog).write("A run is in progress.")
+            self._write_message("A run is in progress.")
             return
         if text.startswith("resume "):
             self.screen_stack[0].query_one(RichLog).write(f"> {text}")
@@ -791,6 +939,7 @@ class ThesisApp(App[None]):
                 if manifest["checkpoint"] != thesis_cache.checkpoint(result):
                     raise ValueError("Checkpoint differs from saved thesis")
                 self._session = thread
+                self._mode = result.get("intake_mode", "relaxed")
                 log = self.screen_stack[0].query_one(RichLog)
                 log.clear()
                 self._restore_history(thread)
@@ -871,6 +1020,8 @@ class ThesisApp(App[None]):
                     self._start(Command(resume={"edit": text[5:]}), self._pending_thread)
                 elif self._reply_available and text != "confirm":
                     if len(text) <= 4000:
+                        if text in [str(i) for i in range(1, len(self._choices) + 1)]:
+                            text = self._choices[int(text) - 1]
                         self._start(Command(resume={"reply": text}), self._pending_thread)
                     else:
                         self._say("Please keep each clarification under 4,001 characters.")
@@ -901,7 +1052,7 @@ class ThesisApp(App[None]):
             self._active_thesis = None
             self._reopened = None
             assert self._session is not None
-            self._start({"raw_thesis": text}, self._session)
+            self._start({"raw_thesis": text, "intake_mode": self._mode}, self._session)
 
     def _start(self, payload: Any, thread_id: str) -> None:
         self._cancel.clear()
@@ -1039,6 +1190,8 @@ class ThesisApp(App[None]):
                         f"{count} {'claim' if count == 1 else 'claims'}  ·  F2 to inspect"
                         + ("\n\n" + payload["claims"][0]["statement"] if payload["ready"] else "")
                     )
+                if assumptions := payload.get("assumptions"):
+                    say("Working assumptions\n" + "\n".join(f"• {v}" for v in assumptions))
                 if visible:
                     self._claim_prompt(payload)
                 if payload["clarifications"] and payload.get("reply_available"):

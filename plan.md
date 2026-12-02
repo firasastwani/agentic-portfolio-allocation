@@ -878,3 +878,8 @@ From the owner question rounds (November 30, 2026):
 Adapt OpenAI Codex interaction patterns in native Textual widgets. ChatWidget flushes its active cell to history on completion, and the resume picker filters session metadata and opens the selected thread with Enter. Use these patterns for the active response, keyboard picker and compact status. [ChatWidget](https://github.com/openai/codex/blob/main/codex-rs/tui/src/chatwidget.rs) · [Resume picker](https://github.com/openai/codex/blob/main/codex-rs/tui/src/resume_picker.rs)
 
 Filter slash-command hints by the composer prefix and place transient task status above the composer. [Command popup](https://github.com/openai/codex/blob/main/codex-rs/tui/src/bottom_pane/command_popup.rs) · [Status indicator](https://github.com/openai/codex/blob/main/codex-rs/tui/src/status_indicator_widget.rs)
+
+## 2026-12-02 · Terminal interaction and clarification modes
+
+- Use the full terminal width for conversation, composer, and footer. Terminal paste preserves multiline drafts until Enter. F4 copies selected output, the current notebook section, or the latest answer. Local macOS uses pbcopy. Other terminals can accept OSC 52 or use native selection and Copy.
+- Use /mode before submitting a thesis or during claim review to switch between Relaxed (default) and Hands-on. Reopening a saved chat restores its mode. Relaxed proceeds with labeled assumptions for minor uncertainties. Hands-on can offer a consequential optional question. Enter a numbered choice, write your own answer, or use /skip to start research with the displayed assumptions. Required ambiguities still need an answer or /edit. Research confirmation does not approve a ticket.
