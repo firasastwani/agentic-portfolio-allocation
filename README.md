@@ -47,6 +47,18 @@ For earnings rules provide `next_earnings` and `earnings_as_of` verified during 
 current regular session. SQLite records health and first triggers per opening and level.
 Later checks repair missing notice files in `journal/reviews/` from those records.
 
+Batch review reads all explicitly open positions from SQLite. Enter `review` in the TUI or
+run `thesis --review-open WORKSPACE`. For a scheduler invocation, use
+`thesis --monitor-tick WORKSPACE`. Each call checks whether the current regular XNYS session
+has an unprocessed 15-minute window. The first call within that window runs the review.
+
+Supply `WORKSPACE/monitor-inputs/<ticket_hash>.json` for each open position. The envelope
+contains the normalized `snapshot` and optional `earnings` with `ticker`, ISO `event_date`,
+timezone-aware `as_of`, and `source_url`. Supply the URL of the source that reported the
+date. The monitor checks input provenance and freshness locally. Health records appear in
+`journal/monitor/`, and individual exit notices in `journal/reviews/`. A missing or stale
+input gets a per-ticket health result. Use `--review-open` to retry immediately after updating it.
+
 To check a previously reviewed recommendation for dated invalidation conditions, enter
 `review due` in the TUI, or run `uv run --offline thesis --review-due .replay-workspace`
 against an existing replay workspace. Each new reminder is recorded locally in the audit

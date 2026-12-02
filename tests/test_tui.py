@@ -27,11 +27,13 @@ def test_thesis_run_through_approval(tmp_path: Path) -> None:
                 await app.workers.wait_for_complete()
                 await pilot.pause()
 
+            await submit("review")
             await submit("SNEX overreacted after earnings")
             await submit("approve")
             return "\n".join(line.text for line in app.query_one(RichLog).lines)
 
     transcript = asyncio.run(scenario())
+    assert '"results": {}' in transcript
     assert "Outcome: wait" in transcript
     assert "Run finished: approved, placed: not_placed." in transcript
 

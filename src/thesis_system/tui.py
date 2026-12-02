@@ -18,6 +18,7 @@ from textual.widgets import Footer, Header, Input, RichLog
 
 from thesis_system.agents.public_sources import PublicSources
 from thesis_system.agents.thesis_parser import LangChainThesisParser
+from thesis_system.batch_review import review_positions
 from thesis_system.brokers.portfolio import WebullPortfolio
 from thesis_system.brokers.webull import WebullCredentials, api_client, data_client
 from thesis_system.config import Settings, load_app_config, load_risk_config
@@ -40,7 +41,7 @@ from thesis_system.replay import ReplayCase, replay_context
 from thesis_system.storage import Store
 from thesis_system.workspace import init_workspace, read_memory
 
-HELP = "Type a thesis to start. Commands: memory show, review due, approve, reject. Ctrl+Q quits."
+HELP = "Type a thesis. Commands: memory show, review, review due, approve, reject. Ctrl+Q quits."
 
 
 def render_ticket(ticket: Ticket) -> str:
@@ -106,6 +107,7 @@ class ThesisApp(App[None]):
         self.settings = settings
         init_workspace(settings.workspace)
         app_config = load_app_config(settings.app_config_path)
+        self.review_validation = app_config.market_data.validation
         market_data = None
         self.replay = replay
         if replay is not None:
@@ -183,6 +185,16 @@ class ThesisApp(App[None]):
             self._say("A run is in progress.")
         elif text == "memory show":
             self._say(read_memory(self.settings.workspace))
+        elif text == "review":
+            now = self.replay.observed_at if self.replay else datetime.now(UTC)
+            review = review_positions(
+                self.context.store,
+                self.settings.workspace,
+                self.review_validation,
+                lambda: now,
+                scheduled=False,
+            )
+            self._say(review.model_dump_json(indent=2))
         elif text == "review due":
             today = self.replay.observed_at.date() if self.replay else date.today()
             messages = due_reviews(self.context.store, self.settings.workspace / "journal", today)
@@ -289,7 +301,34 @@ def main() -> None:
         metavar=("WORKSPACE", "OBSERVATION"),
         help="Check a local manual-position observation and exit",
     )
+    modes.add_argument(
+        "--monitor-tick",
+        type=Path,
+        metavar="WORKSPACE",
+        help="Check open positions once when a regular-session review is due",
+    )
+    modes.add_argument(
+        "--review-open",
+        type=Path,
+        metavar="WORKSPACE",
+        help="Review every recorded open position using local observations",
+    )
     args = parser.parse_args()
+    if args.monitor_tick or args.review_open:
+        workspace = args.monitor_tick or args.review_open
+        db = workspace / "state.db"
+        if not db.is_file():
+            parser.error("Monitor workspace must already contain state.db")
+        cfg = load_app_config(Settings.from_env().app_config_path)
+        review = review_positions(
+            Store(db),
+            workspace,
+            cfg.market_data.validation,
+            lambda: datetime.now(UTC),
+            scheduled=bool(args.monitor_tick),
+        )
+        print(review.model_dump_json())
+        return
     if args.monitor_price:
         workspace, path = args.monitor_price
         db = workspace / "state.db"

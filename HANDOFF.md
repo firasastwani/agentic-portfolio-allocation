@@ -1,5 +1,28 @@
 # Development handoff
 
+## Offline batch and scheduled position review
+
+The TUI `review` command and `thesis --review-open WORKSPACE` enumerate recorded open
+positions. Each loads its ticket-hash-keyed snapshot and optional sourced earnings date from
+the local input directory documented in README. Closed positions and approval-only tickets
+are excluded. One missing input records its own health result while remaining positions run.
+
+`thesis --monitor-tick WORKSPACE` is a caller-driven, single scheduler tick. A clock and the
+XNYS session calendar select a 15-minute window anchored to the regular opening. A SQLite
+write transaction commits the run, position outcomes, notices, and health together. Repeat
+calls within a window skip evaluation and repair missing local journal projections. An on-demand
+review can retry immediately after input correction. The earnings source URL is validated
+syntactically and retained with its ticker, date and timestamp in the audit. Source verification
+and fresh input supply remain responsibilities of the local input producer.
+
+Verification used frozen observations and a fake clock through the actual CLI and a headless
+TUI test. The scheduled replay exercises a closed market, an eligible position, a missing
+snapshot, an approval-only ticket, a closed position, a repeated slot, projection repair,
+a stale quote in the next slot, and a mismatched earnings ticker. The offline suite including
+cached Docker tests passed all 121 tests in 63.97 seconds. Ruff passed and mypy passed across
+89 source files. Remaining rollout work includes a clock driver, trusted fresh input ingestion,
+external delivery and a week of observed recommend-only journals.
+
 ## Frozen primary-document evidence
 
 Replay accepts an optional `frozen_filings` list through the existing research evidence
