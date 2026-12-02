@@ -1,10 +1,16 @@
 """Hard risk limits. Human-written and fixed; only the orchestrator calls these (plan section 9)."""
 
+from decimal import Decimal
 from math import isfinite
 
 from thesis_system.config import ExecutionConfig, RiskLimits
 from thesis_system.domain.ticket import Objection, Structure
 from thesis_system.errors import ExecutionDisabledError, RiskLimitError
+
+
+def position_notional(price: float, quantity: int, multiplier: int = 1) -> float:
+    """Extend a quoted decimal price before converting to the domain's float type."""
+    return float(Decimal(str(price)) * quantity * multiplier)
 
 
 def reviewed_quantity(proposed: int, objections: list[Objection], limits: RiskLimits) -> int:

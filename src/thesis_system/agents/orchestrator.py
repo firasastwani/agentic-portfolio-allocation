@@ -9,12 +9,14 @@ from langgraph.types import interrupt
 from thesis_system.agents.thesis_parser import OfflineThesisParser, ThesisParse
 from thesis_system.domain.market import MarketSnapshot
 from thesis_system.domain.portfolio import PortfolioContext
+from thesis_system.domain.quant import QuantResult
 from thesis_system.domain.thesis import Claim, Thesis
 from thesis_system.domain.ticket import Decision, Ticket
 from thesis_system.graph.state import RunContext, RunState
 from thesis_system.ids import new_id
 from thesis_system.journal import write_journal
-from thesis_system.risk import check_ticket_limits, max_loss, reviewed_quantity
+from thesis_system.market_data.validation import MarketDataValidationReport
+from thesis_system.risk import check_ticket_limits, max_loss, position_notional, reviewed_quantity
 from thesis_system.storage import ApprovalDecision
 
 
@@ -104,6 +106,9 @@ def assemble_ticket(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         quant_result_ids=state.get("quant_result_ids", []),
     )
     proposal = decision.option_comparison or decision.share_comparison
+    if len(ticket.quant_result_ids) == 1:
+        result = store.get_record("quant_result", ticket.quant_result_ids[0], QuantResult)
+        ticket.comparison_provenance = result.comparison_provenance
     if proposal is not None and decision.outcome in {"proceed", "proceed_modified"}:
         portfolio = store.get_record("portfolio", state["portfolio_snapshot_id"], PortfolioContext)
         ticket.structure = "shares"
@@ -119,7 +124,7 @@ def assemble_ticket(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         ticket.max_loss = max_loss(
             "shares",
             risk.limits,
-            share_notional=quantity * proposal.limit_price,
+            share_notional=position_notional(proposal.limit_price, quantity),
             fees=proposal.fees,
         )
         if option := decision.option_comparison:
@@ -127,7 +132,7 @@ def assemble_ticket(state: RunState, runtime: Runtime[RunContext]) -> RunState:
             ticket.max_loss = max_loss(
                 ticket.structure,
                 risk.limits,
-                debit=quantity * option.limit_price * option.multiplier,
+                debit=position_notional(option.limit_price, quantity, option.multiplier),
                 fees=option.fees,
             )
     if ticket.structure is not None:
@@ -158,6 +163,31 @@ def human_gate(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     now = runtime.context.review_clock()
     deadline = None
     option = ticket.decision.option_comparison
+    if decision == "approved" and (origin := ticket.comparison_provenance):
+        try:
+            if ticket.snapshot_id is None or runtime.context.market_data is None:
+                raise ValueError("Missing archived comparison input")
+            archived = store.get_record("market_snapshot", ticket.snapshot_id, MarketSnapshot)
+            if len(ticket.quant_result_ids) != 1:
+                raise ValueError("Missing comparison result")
+            result = store.get_record("quant_result", ticket.quant_result_ids[0], QuantResult)
+            if result.comparison_provenance != origin or not store.verified_quant_result(
+                result.id, result.content_hash()
+            ):
+                raise ValueError("Comparison result differs from execution audit")
+            validation = store.get_record(
+                "market_validation", ticket.snapshot_id, MarketDataValidationReport
+            )
+            if (
+                runtime.context.market_data.verified_archive_hash(archived, validation)
+                != origin.archive_hash
+                or store.promotion_evidence(origin.tool_id, origin.version, origin.source_hash)
+                != origin.gate_hash
+            ):
+                raise ValueError("Comparison provenance changed")
+        except (KeyError, ValueError, OSError):
+            decision = "rejected"
+            store.audit("comparison_provenance_rejected", {"ticket_id": ticket.id})
     if decision == "approved" and option is not None:
         pipeline = runtime.context.market_data
         if pipeline and ticket.snapshot_id:

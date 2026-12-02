@@ -122,6 +122,18 @@ class Store:
             ).fetchone()
         return str(row[0]) if row and row[0] else None
 
+    def verified_quant_result(self, result_id: str, digest: str) -> bool:
+        with self._connect() as conn:
+            return (
+                conn.execute(
+                    """SELECT 1 FROM audit_event WHERE kind='quant_completed'
+                   AND json_extract(payload,'$.quant_result_id')=?
+                   AND json_extract(payload,'$.result_hash')=? LIMIT 1""",
+                    (result_id, digest),
+                ).fetchone()
+                is not None
+            )
+
     def record_due_review(self, notice_id: str, ticket_id: str, due: str, rule: str) -> bool:
         payload = json.dumps(dict(notice_id=notice_id, ticket_id=ticket_id, due=due, rule=rule))
         with self._connect() as conn:

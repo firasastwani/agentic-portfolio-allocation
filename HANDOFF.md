@@ -1,5 +1,39 @@
 # Development handoff
 
+## Calculated offline instrument comparison
+
+The normal graph now sends a typed comparison packet to the single promoted
+canonical comparison tool. It includes the confirmed thesis identifier,
+direction, horizon, ticker and claim identifiers, the normalized snapshot with
+eligible contracts, available alternatives, share loss fraction and shared USD
+loss budget. Account equity and the raw thesis stay outside Docker. The host
+matches the SQLite snapshot and validation report to both archived files before
+calculation. Decision and approval recheck that archive and the promotion receipt.
+The quant result and its digest are saved atomically in SQLite and the append-only
+execution audit. Tickets and journals identify the tool version, source and gate
+hashes, exact sandbox payload hash, archived snapshot/validation hash, quote
+source and observation time, portfolio snapshot and policy version.
+
+The separate calculated replay runs a simulated author in the test harness
+and executes its promoted tool in isolated Docker. Its explicitly synthetic
+scenario uses a 10% directional move at expiration and zero fees. At a $2.20
+ask and 100 multiplier the $690 loss budget buys three long calls ($660 debit),
+while $880 buys four. Quote and budget differ from the gate examples. Decimal
+price extension preserves the exact budget boundary. With zero open interest
+the option is excluded and the tool selects shares. The test checks reuse with
+an author that raises if called, an empty-receipt store, and rejection after
+altering either the archived snapshot or the stored calculation. Existing
+recorded replays retain their original purpose.
+
+The graph candidate contract covers no trade, long shares and direction-matched
+long options. Debit-spread ticket integration, model-generated tool quality,
+provider quote/Greek calibration and strategy performance remain separate.
+Frozen primary-document extraction is a separate implementation milestone.
+
+Verification: the full cached Docker run passed 102 tests in 118.15 seconds
+with `THESIS_TEST_DOCKER=1 uv run --offline pytest -q`. Ruff passed and mypy
+reported no issues across 85 source files.
+
 ## Offline quant reference gate
 
 New builds and repairs for all six bootstrap IDs require a matching host-owned
@@ -237,6 +271,37 @@ earlier work. Where they conflict, this section records the verified state.
   evidence, wait ticket, approval, and journal inspection. Replay does not load dotenv, create a
   Webull client, invoke a model, or launch Docker. Its SQLite files and journal go under
   `.replay-workspace/`. Do not use private workspace files as fixtures.
+
+### Plan-alignment requirements: thesis-local context and reusable tools
+
+This architecture is specified in `plan.md` sections 7.9, 14.2, and 14.3; it is an outstanding
+implementation migration, not evidence that the current checkpoint already has these behaviors.
+
+- A new chat creates a fresh `thesis_id` and owns its retained analytical context under
+  `workspace/theses/<thesis_id>/`. Reopening that thesis resumes its own work. A new thesis does
+  not silently inherit another thesis's macro interpretation, evidence synthesis, candidate
+  ranking, or decision rationale; importing a prior artifact must be explicit and provenance
+  preserving.
+- The thesis workspace must include a manifest/dependency graph and a concise `context.md`, plus
+  claim-scoped evidence packets, macro artifacts, immutable snapshots, quant run records, and
+  decision artifacts. Each retained item records `created_at`, `as_of`, source/dependency IDs,
+  freshness policy, invalidators, and status (`valid`, `needs_revalidation`, `stale`, or
+  `superseded`).
+- Resume behavior is delta-based: refresh live quotes and chains, revalidate dependencies, and
+  rerun only affected work. Do not treat a Markdown summary on disk as current evidence merely
+  because it exists.
+- Macro caching is thesis-local. Resolve requirements from ticker sector, geography, instrument,
+  and horizon; retain the resulting profile, observations, brief, and invalidation rules under
+  that thesis's `macro/` directory. A resumed financials thesis may revalidate rate/credit/funding
+  context, while a new biotech thesis starts with its own regulatory/funding/risk-appetite scope.
+- Global reuse is restricted to thesis-independent resources: raw provider data under existing
+  data-cache rules, reference cases, and the gated quant-tool library. Do not globally reuse
+  thesis conclusions or model-written macro narratives.
+- Thesis workspaces must reference, not copy, quant-tool source. `quant/tool_refs.json` pins each
+  tool ID, version, content hash, and library path. A symlink to that immutable version is allowed
+  for local ergonomics, but is not authoritative; the host must resolve it inside
+  `quant_tools/library/`, verify the content hash, and mount the library read-only before each
+  sandbox run. Never point historical thesis work at a mutable `canonical` or `latest` alias.
 
 Reproduce from the repository root:
 
@@ -487,8 +552,9 @@ gateway, idempotency, kill switch, limit walk, and fill reconciliation are all t
 tests, source control, or agent-written sandbox inputs.
 - Use `apply_patch` for repository edits. Preserve unrelated user changes in the dirty tree.
 - Use `uv run pytest`, `uv run ruff check .`, and `uv run mypy src tests` before handoff.
-- `workspace/` is private and gitignored. It now contains genuine archived AAPL market snapshots
-and the historical cache from smoke tests; do not commit it.
+- `workspace/` is private and gitignored. It contains legacy archived AAPL market snapshots and
+  the historical cache from smoke tests; do not commit it. New retained analytical artifacts must
+  migrate to their thesis-local workspace rather than accumulate as global context.
 - Keep all Webull calls read-only unless and until Phase 7 execution work is explicitly requested.
 - Update this document and the relevant plan/prompt version whenever an architectural decision
 changes.

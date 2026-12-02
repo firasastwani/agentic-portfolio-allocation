@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from thesis_system.domain.quant import LongOptionComparison, ShareComparison
+from thesis_system.domain.quant import ComparisonProvenance, LongOptionComparison, ShareComparison
 
 Structure = Literal["shares", "long_call", "long_put", "call_debit_spread", "put_debit_spread"]
 Outcome = Literal["proceed", "proceed_modified", "wait", "reject"]
@@ -72,6 +72,9 @@ class Ticket(BaseModel):
     snapshot_id: str | None = None
     quant_result_ids: list[str] = Field(default_factory=list)
     disclaimer: str = DISCLAIMER
+    comparison_provenance: ComparisonProvenance | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
     def content_hash(self) -> str:
         """Hash that an approval is bound to; any edit to the ticket invalidates it."""

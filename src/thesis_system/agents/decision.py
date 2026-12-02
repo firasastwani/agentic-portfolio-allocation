@@ -19,7 +19,7 @@ from thesis_system.market_data.validation import MarketDataValidationReport
 from thesis_system.quant.registry import entries
 from thesis_system.quant.runtime import run_saved_tool
 from thesis_system.quant.sandbox import SandboxError
-from thesis_system.risk import check_ticket_limits, max_loss, reviewed_quantity
+from thesis_system.risk import check_ticket_limits, max_loss, position_notional, reviewed_quantity
 
 
 def _review_candidate(
@@ -40,6 +40,31 @@ def _review_candidate(
         return None
     snapshot = store.get_record("market_snapshot", snapshot_id, MarketSnapshot)
     report = store.get_record("market_validation", snapshot_id, MarketDataValidationReport)
+    if runtime.context.quant_sandbox is not None:
+        provenance = result.comparison_provenance
+        pipeline = runtime.context.market_data
+        if (
+            not provenance
+            or not pipeline
+            or provenance.portfolio_snapshot_id != portfolio_id
+            or provenance.risk_version != runtime.context.risk.version
+            or result.tool_ids != [provenance.tool_id]
+            or not store.verified_quant_result(result.id, result.content_hash())
+        ):
+            return None
+        try:
+            if (
+                pipeline.verified_archive_hash(snapshot, report) != provenance.archive_hash
+                or provenance.version != result.tool_versions.get(provenance.tool_id)
+                or provenance.source_hash != result.tool_hashes.get(provenance.tool_id)
+                or provenance.gate_hash
+                != store.promotion_evidence(
+                    provenance.tool_id, provenance.version, provenance.source_hash
+                )
+            ):
+                return None
+        except (ValueError, OSError):
+            return None
     portfolio = store.get_record("portfolio", portfolio_id, PortfolioContext)
     now = runtime.context.review_clock()
     portfolio_age = (now - portfolio.retrieved_at).total_seconds()
@@ -105,7 +130,7 @@ def _review_candidate(
             loss = max_loss(
                 structure,
                 limits,
-                debit=option.limit_price * option.multiplier * option.quantity,
+                debit=position_notional(option.limit_price, option.quantity, option.multiplier),
                 fees=option.fees,
             )
             check_ticket_limits(structure, loss, portfolio.equity, limits)
@@ -115,7 +140,7 @@ def _review_candidate(
         proposal = ShareComparison.model_validate(result.outputs.get("share_comparison"))
         if proposal.ticker != snapshot.ticker or proposal.limit_price != snapshot.underlying.ask:
             return None
-        notional = proposal.limit_price * proposal.quantity
+        notional = position_notional(proposal.limit_price, proposal.quantity)
         if notional + proposal.fees > portfolio.equity:
             return None
         loss = max_loss("shares", limits, share_notional=notional, fees=proposal.fees)
@@ -159,7 +184,8 @@ def _verified_break_even(
         )
         value = output.get("break_even")
         agrees = (
-            isinstance(value, (int, float)) and not isinstance(value, bool)
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
             and isclose(value, option.break_even, rel_tol=0, abs_tol=1e-8)
         )
     except (OSError, ValueError, OverflowError, SandboxError):

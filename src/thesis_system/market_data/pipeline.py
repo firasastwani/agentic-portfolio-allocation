@@ -67,6 +67,20 @@ class MarketDataPipeline:
         )
         return deadline if now < deadline else None
 
+    def verified_archive_hash(
+        self, snapshot: MarketSnapshot, report: MarketDataValidationReport
+    ) -> str:
+        return self._archive.verify(snapshot, report)
+
+    def pricing_symbols(self, snapshot: MarketSnapshot, now: datetime) -> set[str]:
+        session = self._calendar.session_at(now)
+        report = self._validator.validate(
+            snapshot, now=now, market_is_open=session.market_is_open, purpose="pricing"
+        )
+        if not session.market_is_open or not report.usable_for_pricing:
+            return set()
+        return set(report.usable_contract_symbols)
+
     def collect(self, ticker: str, *, purpose: ValidationPurpose) -> CollectedMarketData:
         now = self._clock()
         if now.tzinfo is None or now.utcoffset() is None:

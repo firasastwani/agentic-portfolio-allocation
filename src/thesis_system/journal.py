@@ -32,8 +32,26 @@ def write_journal(directory: Path, ticket: Ticket, store: Store, evidence_ids: l
             f"retrieved {item.retrieved_at.isoformat()})"
         )
     lines.extend(["## Instrument comparison", f"Snapshot: {ticket.snapshot_id or 'unavailable'}"])
+    if provenance := ticket.comparison_provenance:
+        lines.append(
+            f"Shared loss budget: USD {provenance.max_loss_usd:g} "
+            f"(risk policy v{provenance.risk_version}, "
+            f"portfolio {provenance.portfolio_snapshot_id})."
+        )
+        lines.append(
+            f"Quote source: {provenance.quote_source}, as of {provenance.quote_as_of.isoformat()}"
+        )
+        lines.append(
+            f"Snapshot and validation SHA-256: {provenance.archive_hash}; "
+            f"comparison input SHA-256: {provenance.input_hash}"
+        )
     for qid in ticket.quant_result_ids:
         result = store.get_record("quant_result", qid, QuantResult)
+        if ticket.comparison_provenance and not store.verified_quant_result(
+            qid, result.content_hash()
+        ):
+            lines.append(f"- {qid}: comparison failed audit verification.")
+            continue
         lines.append(f"- {qid}: {result.status}. {result.blocking_reason or result.explanation}")
         for tool_id, digest in result.gate_evidence_hashes.items():
             lines.append(

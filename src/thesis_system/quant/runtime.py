@@ -14,6 +14,10 @@ from thesis_system.storage import Store
 RUNNER_PATH = Path(__file__).with_name("tool_runner.py")
 
 
+def payload_bytes(payload: dict[str, Any]) -> bytes:
+    return json.dumps(payload, sort_keys=True, allow_nan=False).encode()
+
+
 def approved_sources(
     ids: list[str], pins: dict[str, str], library: Path, store: Store | None
 ) -> dict[str, bytes]:
@@ -62,7 +66,7 @@ def run_saved_tool(
         raise ValueError(f"Tool {entry.id!r} no longer matches its registered content hash")
     with TemporaryDirectory(prefix="thesis-quant-input-") as directory:
         input_path = Path(directory) / "payload.json"
-        input_path.write_text(json.dumps(payload, sort_keys=True))
+        input_path.write_bytes(payload_bytes(payload))
         return run_in_sandbox(
             RUNNER_PATH,
             [source, input_path],

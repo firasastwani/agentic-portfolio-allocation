@@ -81,7 +81,47 @@ def run(p):
     return {"price": pay[0]}
 """,
     "instrument_comparison": """
+from decimal import Decimal
+
+def compare(p):
+    market, thesis, cap = p["market_snapshot"], p["thesis"], p["max_loss_usd"]
+    spot = market["underlying"]["ask"]
+    move = 1 if thesis["direction"] == "bullish" else -1
+    terminal = round(spot*(1+move*0.10), 8)
+    quotes = {q["contract_symbol"]: q for q in market["option_chain"]}
+    best_gain, best = 0, None
+    gains = {"no_trade": 0.0}
+    for candidate in p["candidates"]:
+        kind = candidate["structure"]
+        if kind == "no_trade":
+            continue
+        option = {}
+        if kind == "shares":
+            price = spot
+            units = int(cap // (price*p["share_loss_fraction"]))
+            gain = units*(terminal-price)
+        else:
+            quote = quotes[candidate["contract_symbol"]]
+            price, m, strike = quote["ask"], quote["multiplier"], quote["strike"]
+            units = int(Decimal(str(cap)) // (Decimal(str(price))*m))
+            gain = units*m*(max(0, move*(terminal-strike))-price)
+            keys = ("contract_symbol", "right", "strike", "expiry", "multiplier")
+            option = {k: quote[k] for k in keys}
+            option["break_even"] = strike + move*price
+        gains[candidate["contract_symbol"] or kind] = round(gain, 8)
+        if gain > best_gain:
+            best_gain = gain
+            best = {"option_comparison" if option else "share_comparison": dict(
+                ticker=market["ticker"], quantity=units, limit_price=price, fees=0,
+                shares="Shares use the policy loss fraction.", no_trade="No trade has zero P&L.",
+                options="Eligible long options risk the debit.",
+                exit_plan="Review at scenario expiry.", change_mind="Revisit if the claim fails.",
+                **option)}
+    return {**(best or {}), "scenario_pnl_usd": gains, "terminal_spot": terminal}
+
 def run(p):
+    if "thesis" in p:
+        return compare(p)
     terminal, m, budget = p["terminal_spot"], p["multiplier"], p["budget"]
     if p.get("eligible_contracts") == []:
         return dict(shares_pnl=budget//p["spot"]*(terminal-p["spot"]), no_trade_pnl=0,

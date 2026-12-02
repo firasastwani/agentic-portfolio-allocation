@@ -1,9 +1,47 @@
 """Typed, provenance-bearing output from the host-controlled quant coordinator."""
 
-from datetime import date
+import hashlib
+from datetime import date, datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
+
+from thesis_system.domain.market import MarketSnapshot
+
+
+class ComparisonThesis(BaseModel):
+    id: str
+    tickers: list[str]
+    direction: Literal["bullish", "bearish", "neutral", "volatility"]
+    horizon: str
+    claim_ids: list[str]
+
+
+class ComparisonCandidate(BaseModel):
+    structure: Literal["no_trade", "shares", "long_call", "long_put"]
+    contract_symbol: str | None = None
+
+
+class ComparisonInput(BaseModel):
+    thesis: ComparisonThesis
+    market_snapshot: MarketSnapshot
+    candidates: list[ComparisonCandidate]
+    max_loss_usd: float = Field(gt=0, allow_inf_nan=False)
+    share_loss_fraction: float = Field(gt=0, le=1)
+
+
+class ComparisonProvenance(BaseModel):
+    tool_id: str
+    version: int
+    source_hash: str
+    gate_hash: str
+    archive_hash: str
+    input_hash: str
+    quote_source: str
+    quote_as_of: datetime
+    portfolio_snapshot_id: str
+    risk_version: int
+    max_loss_usd: float = Field(gt=0, allow_inf_nan=False)
 
 
 class ExitRules(BaseModel):
@@ -75,3 +113,7 @@ class QuantResult(BaseModel):
     tool_versions: dict[str, int] = Field(default_factory=dict)
     outputs: dict[str, object] = Field(default_factory=dict)
     explanation: str = Field(max_length=2_000)
+    comparison_provenance: ComparisonProvenance | None = None
+
+    def content_hash(self) -> str:
+        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
