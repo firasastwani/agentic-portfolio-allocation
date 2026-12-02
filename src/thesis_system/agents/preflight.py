@@ -19,7 +19,7 @@ from thesis_system.replay import ReplayCase
 from thesis_system.verticals import vertical_debit, vertical_structure
 
 
-def eligibility(state: RunState, ctx: RunContext) -> str:
+def eligibility(state: RunState, ctx: RunContext, *, analysis_only: bool = False) -> str:
     store = ctx.store
     thesis = store.get_record("thesis", state["thesis_id"], Thesis)
     snapshot = store.get_record("market_snapshot", state["market_snapshot_id"], MarketSnapshot)
@@ -34,6 +34,8 @@ def eligibility(state: RunState, ctx: RunContext) -> str:
         return "Portfolio data is stale or future-dated. Refresh positions before analysis."
     if account.has_overlap:
         return "The current portfolio already overlaps this idea. Review the existing exposure."
+    if analysis_only and report.analysis_only and report.settled_close:
+        return ""
     if not ctx.market_data or not ctx.market_data.current_for_pricing(snapshot, now):
         return "Current pricing is unavailable. Refresh the quote and chain during market hours."
     allowed = limits.allowed_structures
@@ -88,7 +90,9 @@ def preflight(state: RunState, runtime: Runtime[RunContext]) -> RunState:
             "preflight_reason": f"Refresh unavailable positions ({type(error).__name__}).",
         }
     updates.update(positions)
-    updates["preflight_reason"] = eligibility({**state, **updates}, ctx)
+    updates["preflight_reason"] = eligibility(
+        {**state, **updates}, ctx, analysis_only=bool(updates.get("settled_analysis"))
+    )
     if not updates["preflight_reason"] and ctx.macro_source:
         thesis = ctx.store.get_record("thesis", state["thesis_id"], Thesis)
         try:

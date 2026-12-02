@@ -32,6 +32,30 @@ def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     """Search before analysis and persist a typed no-recommendation when capability is missing."""
     thesis_id = state["thesis_id"]
     snapshot_id = state.get("market_snapshot_id")
+    if state.get("settled_analysis") and snapshot_id:
+        store = runtime.context.store
+        report = store.get_record("market_validation", snapshot_id, MarketDataValidationReport)
+        close = report.settled_close
+        if close is None:
+            raise ValueError("Missing settled-close reference")
+        result = QuantResult(
+            id=new_id("quant"),
+            thesis_id=thesis_id,
+            snapshot_id=snapshot_id,
+            status="complete",
+            outputs={
+                "settled_close": close.model_dump(mode="json"),
+                "quote_status": "non_actionable",
+                "underlying_sensitivity": [
+                    {"assumed_return": shock, "reference_price": close.price * (1 + shock)}
+                    for shock in (-0.05, 0.0, 0.05)
+                ],
+            },
+            explanation="Underlying sensitivity at -5%, flat and +5% from the regular close. "
+            "No probabilities, contract rankings or executable prices.",
+        )
+        store.put_record("quant_result", result.id, result)
+        return {"quant_result_ids": [result.id]}
     # Every supported thesis ultimately needs a tool that compares no-trade, shares, and eligible
     # option structures. The empty bootstrap library therefore blocks safely rather than allowing
     # a language model to calculate those quantities in prose.

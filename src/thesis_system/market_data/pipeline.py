@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from thesis_system.config import MarketDataValidationConfig
@@ -97,14 +97,43 @@ class MarketDataPipeline:
         now = self._clock()
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("clock must return a timezone-aware datetime")
-        snapshot = self._source.fetch_full_option_chain(ticker)
         session = self._calendar.session_at(now)
+        stock_only = getattr(self._source, "fetch_snapshot", None)
+        try:
+            snapshot = self._source.fetch_full_option_chain(ticker)
+        except Exception:
+            if session.market_is_open or stock_only is None:
+                raise
+            # A missing option book cannot prevent independent closed-session research.
+            snapshot = stock_only(ticker)
         report = self._validator.validate(
             snapshot,
             now=now,
             market_is_open=session.market_is_open,
             purpose=purpose,
         )
+        read_close = getattr(self._source, "fetch_settled_close", None)
+        if (
+            not session.market_is_open
+            and session.closes_at
+            and read_close
+            and timedelta(minutes=15) <= now - session.closes_at <= timedelta(days=7)
+        ):
+            try:
+                close = read_close(ticker, session.closes_at)
+            except Exception:
+                # Malformed or unavailable provider history supplies no analytical reference.
+                close = None
+            if (
+                close
+                and close.ticker == snapshot.ticker
+                and close.session_close == session.closes_at
+                and close.session_close + timedelta(minutes=15)
+                <= close.retrieved_at
+                <= self._clock()
+                and close.bar_date_label.astimezone(UTC).date() == session.session_date
+            ):
+                report.settled_close = close
         self._archive.save_validation(
             ValidationArchiveRecord(
                 snapshot_id=snapshot.id,

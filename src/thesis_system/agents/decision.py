@@ -278,7 +278,29 @@ def decide(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         )
         for objection in objections
     ]
-    proposal = _review_candidate(state, runtime)
+    proposal = None if state.get("settled_analysis") else _review_candidate(state, runtime)
+    assessment = ""
+    if state.get("settled_analysis"):
+        thesis = store.get_record("thesis", state["thesis_id"], Thesis)
+        claims = {claim.id for claim in thesis.claims}
+        evidence = claim_evidence(store, state, thesis, claims)
+        supports = {
+            row.claim_id
+            for row in evidence
+            if row.kind == "fact"
+            and row.direction == "supports"
+            and row.source_tier == "primary"
+            and row.published_at
+            and row.published_at <= row.retrieved_at.date()
+            and row.retrieved_at <= runtime.context.review_clock()
+        }
+        if any(row.direction == "contradicts" for row in evidence):
+            assessment = "Contrary evidence requires reassessment."
+        elif not claims or supports != claims:
+            assessment = "Insufficient primary evidence for the thesis."
+        else:
+            assessment = "Watchlist pending regular-session price and risk review."
+        assessment += " Quotes are non-actionable outside the regular session. "
     modified = False
     if proposal:
         quantity = reviewed_quantity(proposal.quantity, ledger, runtime.context.risk.limits)
@@ -320,7 +342,8 @@ def decide(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         objections=ledger,
         what_would_change_mind=proposal.change_mind
         if proposal
-        else (
+        else assessment
+        + (
             " ".join(item.text for item in ledger)
             or "A supported, risk-checked proposal is required."
         ),

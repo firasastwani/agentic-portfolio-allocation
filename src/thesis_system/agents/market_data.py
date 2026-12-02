@@ -57,7 +57,13 @@ def fetch_market_data(state: RunState, runtime: Runtime[RunContext]) -> RunState
             usable_contract_count=len(report.usable_contract_symbols),
         ),
     )
-    if not report.usable_for_pricing or not collected.session.market_is_open:
+    if not collected.session.market_is_open:
+        updates["closed_session"] = True
+        if not report.settled_close:
+            updates["preflight_reason"] = "Verified regular-session close unavailable for analysis."
+            return updates
+        updates["settled_analysis"] = True
+    elif not report.usable_for_pricing:
         issues = ", ".join(i.code for i in report.snapshot_issues) or "market closed"
         updates["preflight_reason"] = f"Refresh market data before analysis ({issues})."
         return updates
@@ -65,6 +71,7 @@ def fetch_market_data(state: RunState, runtime: Runtime[RunContext]) -> RunState
         ctx.market_data.verified_archive_hash(snapshot, report)
     except (KeyError, OSError, ValueError):
         return {
+            **updates,
             "preflight_reason": "Market archive unavailable or inconsistent. Refresh market data."
         }
     return updates

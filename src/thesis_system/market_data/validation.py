@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 from thesis_system.config import MarketDataValidationConfig
 from thesis_system.domain.market import MarketSnapshot, OptionQuote, UnderlyingQuote
@@ -27,17 +27,33 @@ class ContractValidation(BaseModel):
         return not any(issue.level == "error" for issue in self.issues)
 
 
+class SettledClose(BaseModel):
+    ticker: str
+    price: float = Field(gt=0, allow_inf_nan=False)
+    source: str
+    adjustment_basis: Literal["forward_adjusted"] = "forward_adjusted"
+    bar_date_label: AwareDatetime
+    session_close: AwareDatetime
+    retrieved_at: AwareDatetime
+
+
 class MarketDataValidationReport(BaseModel):
     snapshot_id: str
+    settled_close: SettledClose | None = Field(default=None, exclude_if=lambda v: v is None)
+    analysis_only: bool = Field(default=False, exclude_if=lambda v: not v)
     snapshot_issues: list[ValidationIssue] = Field(default_factory=list)
     contracts: list[ContractValidation] = Field(default_factory=list)
 
     @property
     def usable_for_pricing(self) -> bool:
-        return not any(issue.level == "error" for issue in self.snapshot_issues)
+        return not self.analysis_only and not any(
+            issue.level == "error" for issue in self.snapshot_issues
+        )
 
     @property
     def usable_contract_symbols(self) -> list[str]:
+        if self.analysis_only:
+            return []
         return [contract.contract_symbol for contract in self.contracts if contract.usable]
 
 
@@ -78,6 +94,7 @@ class MarketDataValidator:
         ]
         return MarketDataValidationReport(
             snapshot_id=snapshot.id,
+            analysis_only=purpose == "analysis" or not market_is_open,
             snapshot_issues=issues,
             contracts=contracts,
         )

@@ -89,7 +89,9 @@ def build_graph(
     g.add_edge("quant", "critic")
     g.add_edge("critic", "decision")
     g.add_edge("decision", "assemble_ticket")
-    g.add_edge("assemble_ticket", "human_gate")
+    g.add_conditional_edges(
+        "assemble_ticket", lambda s: END if s.get("closed_session") else "human_gate"
+    )
     g.add_conditional_edges("human_gate", _after_gate)
     g.add_edge("record_review", END)
 

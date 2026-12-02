@@ -3,6 +3,7 @@
 import re
 from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime
+from math import isfinite
 from typing import Any
 
 from webull.data.data_client import DataClient
@@ -17,6 +18,7 @@ from thesis_system.domain.market import (
 from thesis_system.ids import new_id
 from thesis_system.market_data.cache import HistoricalCache, HistoryRequest
 from thesis_system.market_data.snapshots import SnapshotArchive
+from thesis_system.market_data.validation import SettledClose
 
 _OCC_SYMBOL = re.compile(r"^(?P<root>[A-Z.]+)(?P<expiry>\d{6})(?P<right>[CP])(?P<strike>\d{8})$")
 
@@ -220,6 +222,59 @@ class WebullMarketData:
                     )
                 )
         return quotes
+
+    def fetch_settled_close(self, ticker: str, closes_at: datetime) -> SettledClose | None:
+        # Request a completed regular-session daily bar. Never use the snapshot last trade.
+        day = closes_at.replace(hour=0, minute=0, second=0, microsecond=0)
+        payload = _response_json(
+            self._client.market_data.get_batch_history_bar(
+                [ticker],
+                category="US_STOCK",
+                timespan="D",
+                count="2",
+                trading_sessions="RTH",
+                start_time=int(day.timestamp() * 1000),
+                end_time=int(closes_at.timestamp() * 1000),
+            )
+        )
+        instruments = payload.get("result", []) if isinstance(payload, dict) else []
+        if len(instruments) != 1 or instruments[0].get("symbol") != ticker:
+            return None
+        matches = []
+        for row in instruments[0].get("result", []):
+            if row.get("symbol", ticker) != ticker:
+                return None
+            stamp = row.get("time")
+            if not isinstance(stamp, (str, int)) or isinstance(stamp, bool):
+                return None
+            if str(stamp).isdigit():
+                bar_time = _timestamp(stamp, day)
+            else:
+                bar_time = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+                if bar_time.utcoffset() is None:
+                    return None
+            if bar_time.astimezone(UTC).date() != day.date():
+                continue
+            keys = ("low", "open", "high", "close")
+            if any(isinstance(row.get(k), bool) for k in keys):
+                return None
+            prices = [float(row[k]) for k in keys]
+            low, opening, high, close = prices
+            if not all(isfinite(x) and x > 0 for x in prices):
+                return None
+            if not low <= opening <= high or not low <= close <= high:
+                return None
+            matches.append((close, bar_time))
+        if len(matches) != 1:
+            return None
+        return SettledClose(
+            ticker=ticker,
+            price=matches[0][0],
+            bar_date_label=matches[0][1],
+            source="webull:regular:D",
+            session_close=closes_at,
+            retrieved_at=datetime.now(UTC),
+        )
 
     def fetch_history(self, request: HistoryRequest) -> tuple[list[HistoricalBar], bool]:
         return self._cache.get_or_fetch(request, self._fetch_history_from_webull)

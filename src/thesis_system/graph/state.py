@@ -25,6 +25,8 @@ class RunState(TypedDict, total=False):
     raw_thesis: str
     thesis_id: str
     preflight_reason: str
+    closed_session: bool
+    settled_analysis: bool
     claims_confirmed: bool
     market_snapshot_id: str
     research_result_id: str
