@@ -876,3 +876,5 @@ From the owner question rounds (November 30, 2026):
 4. Keep a scrollable transcript and a reachable composer, help and status on small terminals. Verify clarification, session switching, incremental display and cancellation with recorded events and headless Textual tests. Run the offline suite, Ruff and mypy.
 
 Adapt OpenAI Codex interaction patterns in native Textual widgets. ChatWidget flushes its active cell to history on completion, and the resume picker filters session metadata and opens the selected thread with Enter. Use these patterns for the active response, keyboard picker and compact status. [ChatWidget](https://github.com/openai/codex/blob/main/codex-rs/tui/src/chatwidget.rs) · [Resume picker](https://github.com/openai/codex/blob/main/codex-rs/tui/src/resume_picker.rs)
+
+Filter slash-command hints by the composer prefix and place transient task status above the composer. [Command popup](https://github.com/openai/codex/blob/main/codex-rs/tui/src/bottom_pane/command_popup.rs) · [Status indicator](https://github.com/openai/codex/blob/main/codex-rs/tui/src/status_indicator_widget.rs)
