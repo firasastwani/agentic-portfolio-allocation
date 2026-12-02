@@ -616,60 +616,60 @@ not an agent, enforces the following policies.
 1. **Deterministic preflight before expensive fan-out.** After thesis parsing and before research,
 
    macro, quant, critic, or decision calls, validate the ticker/instrument universe, snapshot
-    availability and freshness, hard liquidity filters, and basic risk eligibility. A hard failure
-    returns the typed `wait` or `no trade` form with its blocking reason; it does not trigger
-    downstream model calls. This preflight never substitutes for the full validation required for
-    a recommendation.
+     availability and freshness, hard liquidity filters, and basic risk eligibility. A hard failure
+     returns the typed `wait` or `no trade` form with its blocking reason; it does not trigger
+     downstream model calls. This preflight never substitutes for the full validation required for
+     a recommendation.
 2. **Claim-scoped, thesis-local evidence packets.** Full source evidence remains in its durable
 
    record store. The host writes compact, claim-specific Markdown packets under the active thesis
-    workspace: `workspace/theses/<thesis_id>/evidence/`. They hold source IDs, short findings,
-    timestamps, direction, and confidence. Agents receive only packets for the claims they are
-    evaluating and can retrieve a source excerpt by ID when necessary. These files are derived
-    context caches, not authority records, and are retained with the thesis so a resumed chat can
-    reuse and revalidate them without redoing completed work.
+     workspace: `workspace/theses/<thesis_id>/evidence/`. They hold source IDs, short findings,
+     timestamps, direction, and confidence. Agents receive only packets for the claims they are
+     evaluating and can retrieve a source excerpt by ID when necessary. These files are derived
+     context caches, not authority records, and are retained with the thesis so a resumed chat can
+     reuse and revalidate them without redoing completed work.
 3. **Incremental critic and decision context.** The critic receives the eligible candidate set
 
    and claim packets needed to challenge it. The decision receives the candidate table, claim
-    ledger, and complete objection ledger, plus evidence detail cited by a material objection or
-    otherwise needed to decide. It can retrieve further cited evidence by ID. Neither agent is
-    given the entire research bundle by default.
+     ledger, and complete objection ledger, plus evidence detail cited by a material objection or
+     otherwise needed to decide. It can retrieve further cited evidence by ID. Neither agent is
+     given the entire research bundle by default.
 4. **Option-chain context is filtered by default, complete by request.** The host applies
 
    deterministic quote-age, liquidity, expiry, allowed-structure, and other hard filters before
-    preparing model context. It persists the full chain and all exclusions for audit, while the
-    quant and decision agents initially see eligible candidates and concise exclusion summaries.
-    Both agents have an authorized, provenance-logged host tool call to inspect the full validated
-    chain—or a requested strike/expiry slice—when they judge it necessary. This is deterministic
-    retrieval, not a sub-agent: the model selects the scope, while host code validates the request,
-    reads the immutable snapshot, paginates or slices the response, and returns only matching
-    records. The prompt must state that this capability exists; it must not imply that the initial
-    filtered context is complete.
+     preparing model context. It persists the full chain and all exclusions for audit, while the
+     quant and decision agents initially see eligible candidates and concise exclusion summaries.
+     Both agents have an authorized, provenance-logged host tool call to inspect the full validated
+     chain—or a requested strike/expiry slice—when they judge it necessary. This is deterministic
+     retrieval, not a sub-agent: the model selects the scope, while host code validates the request,
+     reads the immutable snapshot, paginates or slices the response, and returns only matching
+     records. The prompt must state that this capability exists; it must not imply that the initial
+     filtered context is complete.
 5. **Folder-backed portfolio state and startup diff.** `workspace/portfolio_state/` holds the
 
    latest normalized broker portfolio snapshot and a deterministic diff history. At startup, the
-    host fetches fresh broker state, writes the new snapshot, diffs it against the prior one, and
-    recomputes only the dependent portfolio calculations affected by changed holdings, cash, tax
-    lots, or fills (such as concentration and overlap). The broker remains the authority; the
-    folder is a private local cache and audit aid. Reconciliation after execution updates the same
-    state so the next startup has a reliable baseline.
+     host fetches fresh broker state, writes the new snapshot, diffs it against the prior one, and
+     recomputes only the dependent portfolio calculations affected by changed holdings, cash, tax
+     lots, or fills (such as concentration and overlap). The broker remains the authority; the
+     folder is a private local cache and audit aid. Reconciliation after execution updates the same
+     state so the next startup has a reliable baseline.
 6. **Bounded quant build and repair loops.** For each failed gate, return compact structured
 
    diagnostics—test names, failure values, coverage summary, and mutation survivors—rather than
-    raw logs. Cache gate results by tool content hash, cap repair attempts, and return a typed
-    blocked/no-recommendation result once the cap is reached. An unchanged tool never reruns its
-    full gate merely because a later thesis reused it.
+     raw logs. Cache gate results by tool content hash, cap repair attempts, and return a typed
+     blocked/no-recommendation result once the cap is reached. An unchanged tool never reruns its
+     full gate merely because a later thesis reused it.
 7. **Schema-level output budgets.** Typed schemas impose field-level caps for rationale length,
 
    citation count, evidence excerpts, and repeated explanation. Agents exchange record IDs and
-    concise findings rather than duplicating source prose. A host validator rejects or truncates
-    excess nonessential prose without removing required evidence IDs or safety fields.
+     concise findings rather than duplicating source prose. A host validator rejects or truncates
+     excess nonessential prose without removing required evidence IDs or safety fields.
 8. **Measure avoided work, not only token totals.** In addition to the metrics in 14.1, record
 
    preflight-blocked runs, downstream calls avoided, evidence tokens per claim, option-chain rows
-    filtered before model context, full-chain inspection calls, portfolio calculations reused after
-    startup diffs, quant repair attempts, and gate-cache hits. The TUI reports these by stage so
-    optimizations are kept only when they save cost or latency without reducing evaluation quality.
+     filtered before model context, full-chain inspection calls, portfolio calculations reused after
+     startup diffs, quant repair attempts, and gate-cache hits. The TUI reports these by stage so
+     optimizations are kept only when they save cost or latency without reducing evaluation quality.
 
 ### 14.3 Thesis-local workspaces and cache scope (added)
 

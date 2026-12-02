@@ -71,6 +71,69 @@ def test_usage_isolated_and_idempotent(tmp_path: Path) -> None:
     assert reopened.usage("two") == "Usage unreported"
 
 
+def test_typed_session_lifecycle_draft_and_message_search(tmp_path: Path) -> None:
+    history = ChatHistory(tmp_path / "chat.db")
+    created = history.create_session("first", scope="replay", title="Initial thesis")
+    assert created.title == "Initial thesis"
+    history.save_draft("first", "unsent detail")
+    message = history.append_message(
+        "first",
+        "Assess DEMO earnings",
+        role="user",
+        kind="user",
+        checkpoint_id="checkpoint-1",
+    )
+    history.rename_session("first", "DEMO earnings")
+    history.create_session(
+        "child",
+        scope="replay",
+        parent_session_id="first",
+        forked_from_message_id=message.id,
+    )
+
+    reopened = ChatHistory(history.path)
+    session = reopened.get_session("first")
+    assert session.title == "DEMO earnings"
+    assert session.draft == "unsent detail"
+    assert reopened.messages("first") == [message]
+    assert [item.id for item in reopened.list_sessions(scope="replay", query="earnings")] == [
+        "first"
+    ]
+    assert reopened.get_session("child").parent_session_id == "first"
+
+    reopened.archive_session("first")
+    assert [item.id for item in reopened.list_sessions(scope="replay")] == ["child"]
+    assert {item.id for item in reopened.list_sessions(scope="replay", include_archived=True)} == {
+        "child",
+        "first",
+    }
+    reopened.delete_session("first")
+    with pytest.raises(KeyError):
+        reopened.get_session("first")
+    assert reopened.get_session("first", include_deleted=True).deleted_at
+    reopened.restore_session("first")
+    assert reopened.get_session("first").archived_at is None
+
+
+def test_legacy_turns_are_migrated_to_typed_messages(tmp_path: Path) -> None:
+    path = tmp_path / "legacy.db"
+    import sqlite3
+
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE chat_turn "
+            "(id INTEGER PRIMARY KEY, session TEXT NOT NULL, body TEXT NOT NULL)"
+        )
+        db.execute("INSERT INTO chat_turn(session, body) VALUES ('legacy', '> Original thesis')")
+
+    history = ChatHistory(path)
+    assert history.get_session("legacy").title == "Original thesis"
+    messages = history.messages("legacy")
+    assert len(messages) == 1
+    assert messages[0].body == "> Original thesis"
+    assert history.transcript("legacy") == ["> Original thesis"]
+
+
 def test_resume_clarification_in_small_terminal(tmp_path: Path) -> None:
     settings = Settings(tmp_path, REPO_ROOT / "config/risk.toml", REPO_ROOT / "config/app.toml")
     replay = ReplayCase.model_validate_json(

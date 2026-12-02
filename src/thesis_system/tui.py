@@ -7,6 +7,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+from contextlib import suppress
 from contextvars import ContextVar
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -46,6 +47,7 @@ from thesis_system.domain.thesis import Thesis
 from thesis_system.domain.ticket import DISCLAIMER, Ticket
 from thesis_system.graph.build import build_graph
 from thesis_system.graph.state import RunContext, RunState
+from thesis_system.graph_session import CheckpointForker
 from thesis_system.ids import new_id
 from thesis_system.manual_ladder import manual_preview
 from thesis_system.market_data import (
@@ -61,6 +63,7 @@ from thesis_system.quant.generalization import work_once
 from thesis_system.quant.workflow import model_author
 from thesis_system.replay import ReplayCase, replay_context
 from thesis_system.storage import Store
+from thesis_system.tui_components import SessionPickerEntry, SessionPickerScreen
 from thesis_system.workspace import init_workspace, read_memory
 
 _turn: ContextVar[tuple[str, str] | None] = ContextVar("thesis_chat_turn", default=None)
@@ -419,6 +422,7 @@ class ThesisApp(App[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+n", "new_chat", "New", priority=True),
         Binding("ctrl+r", "switch_chat", "Chats", priority=True),
+        Binding("ctrl+b", "fork_chat", "Fork", priority=True),
         ("f2", "details", "Details"),
         Binding("f4", "copy_answer", "Copy", priority=True),
         ("f3", "confirm_thesis", "Confirm thesis"),
@@ -502,8 +506,10 @@ class ThesisApp(App[None]):
                 self.context, replay, settings.workspace, app_config.market_data.validation
             )
         self._checkpoint_conn = sqlite3.connect(settings.checkpoint_db, check_same_thread=False)
+        self._checkpointer = SqliteSaver(self._checkpoint_conn)
+        self._forker = CheckpointForker(self._checkpointer)
         self.graph = build_graph(
-            SqliteSaver(self._checkpoint_conn),
+            self._checkpointer,
             review_claims=configure_market_data or replay is not None,
             replay=replay,
         )
@@ -683,10 +689,18 @@ class ThesisApp(App[None]):
                 "Type /edit to revise the thesis",
             )
 
-    def _say(self, text: str) -> None:
+    def _say(self, text: str, *, checkpoint_id: str | None = None) -> None:
         self._write_message(text)
         if self._session:
-            self.history.append(self._session, text, self._submission_id)
+            is_user = text.startswith("> ")
+            self.history.append(
+                self._session,
+                text,
+                self._submission_id,
+                role="user" if is_user else "assistant",
+                kind="user" if is_user else "assistant",
+                checkpoint_id=checkpoint_id,
+            )
 
     def action_help(self) -> None:
         self._write_message(
@@ -699,7 +713,9 @@ class ThesisApp(App[None]):
         )
 
     def action_new_chat(self) -> None:
-        self._select_chat(self._scope + "_" + new_id("run"))
+        session = self._scope + "_" + new_id("run")
+        self.history.create_session(session, scope=self._scope)
+        self._select_chat(session)
 
     def _select_chat(self, session: str) -> None:
         composer = self.screen_stack[0].query_one(Input)
@@ -708,6 +724,7 @@ class ThesisApp(App[None]):
         if self._session:
             self._draft_modes[self._session] = self._mode
             self._composers[self._session] = composer.value
+            self.history.save_draft(self._session, composer.value)
         self._session = session
         self._mode = self._draft_modes.get(session, "relaxed")
         self._latest_answer = ""
@@ -718,7 +735,12 @@ class ThesisApp(App[None]):
         self._claim_review = self._can_confirm = self._reply_available = False
         self._draft = ""
         self.screen_stack[0].query_one(RichLog).clear()
-        composer.value = self._composers.get(session, "")
+        try:
+            persisted = self.history.get_session(session).draft
+        except KeyError:
+            self.history.create_session(session, scope=self._scope)
+            persisted = ""
+        composer.value = self._composers.get(session, persisted)
         composer.cursor_position = len(composer.value)
         composer.focus()
         activity = self._activity if self._working_turn and self._working_turn[0] == session else ""
@@ -726,20 +748,36 @@ class ThesisApp(App[None]):
         self._refresh_status()
 
     def action_switch_chat(self) -> None:
-        sessions = self.history.sessions()
-        known = {sid for sid, _ in sessions}
+        # Old databases predate the scope column, so retain matching legacy
+        # thread IDs during the migration window.
+        sessions: list[Any] = [
+            session
+            for session in self.history.list_sessions(include_archived=False)
+            if session.scope == self._scope or session.id.startswith(self._scope + "_")
+        ]
+        # Prefer durable conversations over empty drafts. This keeps resume
+        # deterministic while still exposing recovered drafts immediately
+        # after the saved chats, as the original Ctrl+R flow did.
+        sessions.sort(
+            key=lambda session: (bool(self.history.transcript(session.id)), session.updated_at),
+            reverse=True,
+        )
+        known = {session.id for session in sessions}
         sessions.extend(
             (sid, draft[:64])
             for sid, draft in self._composers.items()
             if draft and sid not in known
         )
         if sessions:
-            self.push_screen(ChatPicker(sessions), self._open_session)
+            self.push_screen(SessionPickerScreen(sessions), self._open_session)
         else:
             self._write_message("No saved chats yet.")
 
     def _open_session(self, session: str | None) -> None:
         if not session:
+            return
+        if session == "__new__":
+            self.action_new_chat()
             return
         self._select_chat(session)
         self._restore_history(session)
@@ -779,6 +817,89 @@ class ThesisApp(App[None]):
     def action_status(self) -> None:
         details = self.history.usage(self._session) if self._session else "New chat"
         self._write_message(details)
+
+    def action_archive_chat(self) -> None:
+        if not self._session:
+            self.notify("There is no chat to archive.")
+            return
+        if self._busy:
+            self.notify("Wait for the current run before archiving this chat.")
+            return
+        self.history.archive_session(self._session)
+        self.action_new_chat()
+
+    def action_delete_chat(self) -> None:
+        if not self._session:
+            self.notify("There is no chat to delete.")
+            return
+        if self._busy:
+            self.notify("Wait for the current run before deleting this chat.")
+            return
+        deleted = self._session
+        self.history.delete_session(deleted)
+        self.action_new_chat()
+        self.notify("Chat deleted. It remains recoverable in the local database.")
+
+    def action_fork_chat(self) -> None:
+        """Choose a saved graph state to fork, preserving the parent chat."""
+        if self._busy or not self._session:
+            self.notify("Wait for the current run before forking a chat.")
+            return
+        checkpoints = [
+            message for message in self.history.messages(self._session) if message.checkpoint_id
+        ]
+        if not checkpoints:
+            self.notify("This chat has no resumable checkpoint yet.")
+            return
+        entries = [
+            SessionPickerEntry(
+                id=str(message.id),
+                title=(
+                    f"State after message {message.sequence}: "
+                    f"{message.body.splitlines()[0][:52]}"
+                ),
+                preview=message.body,
+                status="resumable",
+                message_count=message.sequence,
+                updated_at=message.created_at,
+            )
+            for message in reversed(checkpoints)
+        ]
+        self.push_screen(SessionPickerScreen(entries), self._fork_from_selection)
+
+    def _fork_from_selection(self, message_id: str | None) -> None:
+        if not message_id or not self._session:
+            return
+        source = self._session
+        try:
+            selected = next(
+                message
+                for message in self.history.messages(source)
+                if message.id == int(message_id) and message.checkpoint_id
+            )
+        except (StopIteration, ValueError):
+            self.notify("That saved state is no longer available.")
+            return
+        child = self._scope + "_" + new_id("run")
+        try:
+            self.history.create_session(
+                child,
+                scope=self._scope,
+                title="Branch: " + self.history.get_session(source).title,
+                parent_session_id=source,
+                forked_from_message_id=selected.id,
+            )
+            # Keep only the visible prefix that existed at the selected state.
+            prefix = self.history.transcript(source)[: selected.sequence]
+            for body in prefix:
+                self.history.append(child, body)
+            self._forker.fork(source, child, checkpoint_id=selected.checkpoint_id)
+        except (KeyError, ValueError) as error:
+            self.notify(f"Unable to fork chat: {error}")
+            return
+        self._select_chat(child)
+        self._restore_history(child)
+        self._say("Forked from the selected saved state. Continue the thesis from here.")
 
     def _refresh_status(self) -> None:
         details = self.history.usage(self._session) if self._session else "New chat"
@@ -827,6 +948,9 @@ class ThesisApp(App[None]):
             self.screen_stack[0].query_one("#active", Static).update("Cancelling draft…")
 
     def on_input_changed(self, event: Input.Changed) -> None:
+        if self._session:
+            self._composers[self._session] = event.value
+            self.history.save_draft(self._session, event.value)
         if event.value.startswith("/"):
             commands = (
                 "/new",
@@ -840,6 +964,9 @@ class ThesisApp(App[None]):
                 "/retry",
                 "/status",
                 "/details",
+                "/archive",
+                "/delete",
+                "/rename",
                 "/help",
             )
             matches = [command for command in commands if command.startswith(event.value)]
@@ -902,6 +1029,16 @@ class ThesisApp(App[None]):
                     return
             self._write_message("No unfinished draft to retry.")
             return
+        if text.startswith("/rename "):
+            if not self._session:
+                self._write_message("Start a chat before naming it.")
+                return
+            try:
+                self.history.rename_session(self._session, text.removeprefix("/rename "))
+                self.notify("Chat renamed.")
+            except ValueError as error:
+                self.notify(str(error))
+            return
         actions = {
             "/new": self.action_new_chat,
             "/clear": self.action_new_chat,
@@ -911,6 +1048,8 @@ class ThesisApp(App[None]):
             "/cancel": self.action_cancel_draft,
             "/status": self.action_status,
             "/details": self.action_details,
+            "/archive": self.action_archive_chat,
+            "/delete": self.action_delete_chat,
         }
         if text in actions:
             actions[text]()
@@ -926,6 +1065,7 @@ class ThesisApp(App[None]):
         ):
             if self._session is None:
                 self._session = self._scope + "_" + new_id("run")
+                self.history.create_session(self._session, scope=self._scope)
             elif self.history.transcript(self._session):
                 self.action_new_chat()
         if self._busy:
@@ -1152,9 +1292,23 @@ class ThesisApp(App[None]):
         turn_id: str | None = None,
     ) -> None:
         visible = thread_id == self._session
+        checkpoint_id: str | None = None
+        with suppress(KeyError, TypeError):
+            checkpoint_id = str(
+                self.graph.get_state({"configurable": {"thread_id": thread_id}}).config[
+                    "configurable"
+                ]["checkpoint_id"]
+            )
 
         def say(text: str) -> None:
-            self.history.append(thread_id, text, turn_id)
+            self.history.append(
+                thread_id,
+                text,
+                turn_id,
+                role="assistant",
+                kind="assistant",
+                checkpoint_id=checkpoint_id,
+            )
             if visible:
                 self._write_message(text)
 

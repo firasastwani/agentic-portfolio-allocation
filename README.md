@@ -137,8 +137,11 @@ Escape or `/cancel` stops the draft at the next provider event. Use `/retry` to 
 unfinished parse. Structured work shows the current stage.
 
 Use Ctrl+N or `/new` for a fresh chat. Ctrl+R, `/switch`, or `/resume` opens saved chats.
-Use the arrow keys and Enter to select one. You can switch and compose while another chat
-is running. Each chat keeps its unsent text while the app is open. One turn runs at a time. Replay tickets retain their existing
+Type in the picker to filter by title or transcript, then use Down and Enter to select one.
+Unsent drafts now persist across restarts. Use `/rename TITLE`, `/archive`, or `/delete` to
+manage the active chat. Ctrl+B forks the latest resumable graph state into a new branch; the
+original chat and its audit history remain unchanged. You can switch and compose while another chat
+is running. One turn runs at a time. Replay tickets retain their existing
 `resume <thesis-id>` validation step. The status line shows provider-reported token
 totals for the selected chat. Partial totals show the number of reporting requests, and
 `/status` prints the full breakdown in narrow terminals. F1 or `/help` lists controls.
