@@ -855,8 +855,7 @@ class ThesisApp(App[None]):
             SessionPickerEntry(
                 id=str(message.id),
                 title=(
-                    f"State after message {message.sequence}: "
-                    f"{message.body.splitlines()[0][:52]}"
+                    f"State after message {message.sequence}: {message.body.splitlines()[0][:52]}"
                 ),
                 preview=message.body,
                 status="resumable",
@@ -1066,7 +1065,7 @@ class ThesisApp(App[None]):
             if self._session is None:
                 self._session = self._scope + "_" + new_id("run")
                 self.history.create_session(self._session, scope=self._scope)
-            elif self.history.transcript(self._session):
+            elif self.history.transcript(self._session) and not self._active_thesis:
                 self.action_new_chat()
         if self._busy:
             event.input.value = text
@@ -1218,11 +1217,37 @@ class ThesisApp(App[None]):
                 self._say("A ticket is awaiting review: type approve or reject.")
         elif text in ("approve", "reject"):
             self._say("No ticket is awaiting review.")
+        elif self._active_thesis:
+            self._answer_follow_up(text)
         else:
             self._active_thesis = None
             self._reopened = None
             assert self._session is not None
             self._start({"raw_thesis": text, "intake_mode": self._mode}, self._session)
+
+    def _answer_follow_up(self, question: str) -> None:
+        """Keep a completed thesis conversational without mutating its approved analysis."""
+        assert self._active_thesis is not None
+        thesis = self.context.store.get_record("thesis", self._active_thesis, Thesis)
+        state = self.graph.get_state({"configurable": {"thread_id": self._session}})
+        ticket_id = state.values.get("ticket_id")
+        ticket = self.context.store.get_ticket(ticket_id) if isinstance(ticket_id, str) else None
+        if ticket is None:
+            self._say(
+                "This thesis remains open for follow-up. Its current state has no actionable "
+                "ticket; use /new only when you want to start a separate thesis."
+            )
+            self._prompt("Thesis complete · Follow up", "Ask about this thesis, or type /new…")
+            return
+        self._say(
+            "FOLLOW-UP CONTEXT\n"
+            f"Thesis: {thesis.raw_text}\n"
+            f"Current outcome: {ticket.decision.outcome}\n"
+            f"What would change the assessment: {ticket.decision.what_would_change_mind}\n"
+            "The question was retained in this thesis conversation. A follow-up cannot alter the "
+            "saved analysis or approval; use /new for a separate thesis."
+        )
+        self._prompt("Thesis complete · Follow up", "Ask about this thesis, or type /new…")
 
     def _start(self, payload: Any, thread_id: str) -> None:
         self._cancel.clear()
@@ -1342,7 +1367,6 @@ class ThesisApp(App[None]):
         if visible:
             self.screen_stack[0].query_one("#active", Static).update("")
             self._refresh_status()
-            self._prompt("Start a thesis", "Describe your next thesis…")
         if error is not None or result is None:
             if visible:
                 self._pending_thread = None
@@ -1390,6 +1414,10 @@ class ThesisApp(App[None]):
                 if visible:
                     self._pending_thread = None
                 say("No priced recommendation is available for review.")
+                if visible:
+                    self._prompt(
+                        "Thesis complete · Follow up", "Ask about this thesis, or type /new…"
+                    )
                 return
             self._open_tickets.add(thread_id)
             show_ticket(ticket)
@@ -1425,17 +1453,25 @@ class ThesisApp(App[None]):
                     + "\nF2 · Research and sources"
                 )
                 if visible:
-                    self._prompt(closed_assessment_status(report), "Describe your next thesis…")
+                    self._prompt(
+                        closed_assessment_status(report), "Ask about this thesis, or type /new…"
+                    )
                 return
             ticket = self.context.store.get_ticket(result["ticket_id"])
             if ticket and not ticket.reviewable:
                 show_ticket(ticket)
                 say("No action. Run finished, placed: not_placed.")
+                if visible:
+                    self._prompt(
+                        "Thesis complete · Follow up", "Ask about this thesis, or type /new…"
+                    )
                 return
             say(
                 f"Run finished: {result.get('approval', 'n/a')}, "
                 f"placed: {result.get('placed', 'not_placed')}."
             )
+            if visible:
+                self._prompt("Thesis complete · Follow up", "Ask about this thesis, or type /new…")
 
 
 def main() -> None:

@@ -30,12 +30,16 @@ def test_unpriced_thesis_finishes_without_approval(tmp_path: Path) -> None:
             await submit("review")
             await submit("SNEX overreacted after earnings")
             await submit("approve")
+            session = app._session
+            await submit("Why did this wait?")
+            assert app._session == session
             return "\n".join(line.text for line in app.query_one(RichLog).lines)
 
     transcript = asyncio.run(scenario())
     assert "No position results." in transcript
     assert "Outcome: wait" in transcript
     assert "No ticket is awaiting review" in transcript and "approve or reject?" not in transcript
+    assert "FOLLOW-UP CONTEXT" in transcript
 
 
 def test_replay_claim_revision_market_gate_and_journal(tmp_path: Path) -> None:

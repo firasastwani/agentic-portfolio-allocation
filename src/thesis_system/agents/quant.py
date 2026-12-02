@@ -20,11 +20,12 @@ from thesis_system.domain.thesis import Thesis
 from thesis_system.graph.state import RunContext, RunState
 from thesis_system.ids import new_id
 from thesis_system.market_data.validation import MarketDataValidationReport
+from thesis_system.quant.construction import ConstructionRequest
 from thesis_system.quant.generalization import enqueue_after_use
-from thesis_system.quant.registry import entries, search
+from thesis_system.quant.registry import entries, plan_specialization, search
 from thesis_system.quant.runtime import payload_bytes, run_saved_tool
 from thesis_system.quant.versions import producer_commit
-from thesis_system.quant.workflow import bootstrap
+from thesis_system.quant.workflow import build_tool
 from thesis_system.verticals import vertical_debit, vertical_structure
 
 
@@ -62,21 +63,30 @@ def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     library = runtime.context.quant_library
     candidates = search("instrument comparison", library_root=library)
     build_blocker = None
+    specialization = plan_specialization("instrument comparison", library_root=library)
     if (
         snapshot_id
         and runtime.context.quant_author
         and runtime.context.quant_sandbox
-        and not any(e.canonical and e.quantity == "instrument_comparison" for e in candidates)
+        and specialization.action == "specialize_then_generalize"
     ):
         try:
-            bootstrap(
+            build_tool(
+                ConstructionRequest(
+                    query=(
+                        "instrument comparison for supported shares, long options, and debit "
+                        "spreads"
+                    ),
+                    tool_id="instrument_comparison_specialized",
+                    tier="specialized",
+                ),
                 runtime.context.quant_author,
                 runtime.context.quant_sandbox,
                 runtime.context.store,
                 root=library.parent,
             )
         except (OSError, ValueError) as error:
-            build_blocker = f"Quant construction blocked ({type(error).__name__})."
+            build_blocker = f"Specialized quant construction blocked ({type(error).__name__})."
         else:
             candidates = search("instrument comparison", library_root=library)
     selected = [
@@ -85,6 +95,10 @@ def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         if entry.canonical
         and entry.quantity == "instrument_comparison"
         and entry.status != "demoted"
+        and (
+            entry.tier == "general"
+            or entry.foundation_status in {"pending_generalization", "uses_general"}
+        )
     ]
     gate_evidence = {
         e.id: digest

@@ -442,6 +442,13 @@ tool. Human-written code provides only the registry, gate, sandbox, and related 
 - A redacted live probe confirmed successful retrieval on December 2, 2026. The portfolio agent
   now audits the exception type on failures without logging account data.
 
+### Conversation continuity (December 2, 2026)
+
+- A completed thesis no longer closes or implicitly replaces its chat session. The TUI keeps the
+  active thesis bound to the composer, retains normal messages as follow-ups with the saved
+  thesis/ticket context, and labels the composer accordingly. `/new` is the explicit way to start
+  a separate thesis; follow-ups never mutate a saved analysis, approval, or recommendation.
+
 ### Application foundation
 
 - Python/uv project with pytest, Ruff, mypy, LangGraph/LangChain, SQLite store, Textual shell,
@@ -554,6 +561,11 @@ Important current quant limitations:
   search and persists a typed `QuantResult` with searched tool IDs, selected hashes, and snapshot
   provenance. With the intentionally empty library it returns a fail-closed blocked result; it
   does not let an LLM calculate or invent quantitative values.
+- Quant fallback routing now follows the specialization protocol: `plan_specialization()` is
+  consulted programmatically; when no general instrument-comparison foundation matches, the
+  coordinator builds/uses the bounded specialized candidate marked `pending_generalization`.
+  After its first persisted tool result, `enqueue_after_use()` creates the durable generalization
+  task. It no longer eagerly bootstraps the entire general suite for an individual request.
 - [`quant/construction.py`](src/thesis_system/quant/construction.py) confines build/repair
   candidates to the scratch tier, validates stable tool IDs, and creates the only source-bearing
   authoring packet from explicitly selected, hash-verified dependencies.
