@@ -691,7 +691,7 @@ class ThesisApp(App[None]):
     def action_help(self) -> None:
         self._write_message(
             "/mode toggles Relaxed or Hands-on · /skip continues optional review with assumptions\n"
-            "/new · /resume or /switch · /edit · /status · /cancel · /retry · /help\n"
+            "/new · /clear · /resume or /switch · /edit · /status · /cancel · /retry · /help\n"
             "Paste with your terminal shortcut. ↵ marks a pasted newline. Enter sends.\n"
             "Drag over output and press F4 to copy. Without a selection, F4 copies the latest "
             "answer or current detail. If clipboard forwarding is disabled, use your terminal's "
@@ -830,6 +830,7 @@ class ThesisApp(App[None]):
         if event.value.startswith("/"):
             commands = (
                 "/new",
+                "/clear",
                 "/mode",
                 *(("/skip",) if self._claim_review and self._optional else ()),
                 "/resume",
@@ -903,6 +904,7 @@ class ThesisApp(App[None]):
             return
         actions = {
             "/new": self.action_new_chat,
+            "/clear": self.action_new_chat,
             "/switch": self.action_switch_chat,
             "/resume": self.action_switch_chat,
             "/help": self.action_help,

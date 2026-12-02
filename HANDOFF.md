@@ -352,11 +352,19 @@ implementation migration, not evidence that the current checkpoint already has t
 - Global reuse is restricted to thesis-independent resources: raw provider data under existing
   data-cache rules, reference cases, and the gated quant-tool library. Do not globally reuse
   thesis conclusions or model-written macro narratives.
+- Global `memory.md` is limited to stable preferences, workflow settings, thesis status, open
+  questions, and explicit artifact pointers. It must not supply evidence synthesis, macro
+  conclusions, candidate rankings, or decision rationale to a new thesis; analytical context is
+  loaded only from the active thesis workspace or an explicit artifact import.
 - Thesis workspaces must reference, not copy, quant-tool source. `quant/tool_refs.json` pins each
   tool ID, version, content hash, and library path. A symlink to that immutable version is allowed
   for local ergonomics, but is not authoritative; the host must resolve it inside
   `quant_tools/library/`, verify the content hash, and mount the library read-only before each
   sandbox run. Never point historical thesis work at a mutable `canonical` or `latest` alias.
+- If a specialized tool passes its gate and no compatible general primitive exists, the coordinator
+  must enqueue a durable generalization job immediately after persisting that first result. The
+  job extracts, independently gates, and promotes the primitive, then refactors and retests the
+  specialized composition. A second use is not required to trigger this work.
 
 Reproduce from the repository root:
 
@@ -421,6 +429,18 @@ inferred from LangGraph state or an interrupt resume.
 tool. Human-written code provides only the registry, gate, sandbox, and related infrastructure.
 
 ## What is complete
+
+### Portfolio retrieval repair (December 2, 2026)
+
+- `WebullPortfolio` now uses the official SDK's authenticated `TradeClient.account_v2` facade.
+  Constructing `AccountV2` directly omitted the required `x-access-token`, producing Webull's
+  `401 INVALID_TOKEN` and causing the portfolio agent to silently return `unavailable`.
+- The adapter now aggregates net liquidation value and position symbols across all visible USD
+  accounts (the configured account currently exposes both CASH and MARGIN) rather than rejecting
+  a valid multi-account list as ambiguous. It remains read-only and exposes only aggregate equity
+  and overlap status to the graph.
+- A redacted live probe confirmed successful retrieval on December 2, 2026. The portfolio agent
+  now audits the exception type on failures without logging account data.
 
 ### Application foundation
 

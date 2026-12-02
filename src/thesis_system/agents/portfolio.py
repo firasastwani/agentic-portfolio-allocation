@@ -23,8 +23,11 @@ def portfolio(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         record = PortfolioContext.model_validate(supplied.model_dump())
         if record.ticker != thesis.tickers[0]:
             raise ValueError("Portfolio context ticker mismatch")
-    except Exception:  # Account adapters can raise provider-specific errors.
-        store.audit("portfolio_unavailable", {"thesis_id": thesis.id})
+    except Exception as error:  # Account adapters can raise provider-specific errors.
+        store.audit(
+            "portfolio_unavailable",
+            {"thesis_id": thesis.id, "error_type": type(error).__name__},
+        )
         return {"portfolio_status": "unavailable"}
     age = (runtime.context.review_clock() - record.retrieved_at).total_seconds()
     if not 0 <= age <= runtime.context.risk.limits.portfolio_max_age_seconds:

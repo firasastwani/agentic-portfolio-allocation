@@ -95,7 +95,9 @@ def test_invalid_settled_close_blocks_before_portfolio(
 
 def test_unidentified_position_cannot_clear_overlap(monkeypatch: pytest.MonkeyPatch) -> None:
     accounts = Mock()
-    monkeypatch.setattr("thesis_system.brokers.portfolio.AccountV2", lambda _: accounts)
+    trade = Mock()
+    trade.account_v2 = accounts
+    monkeypatch.setattr("thesis_system.brokers.portfolio.TradeClient", lambda _: trade)
     accounts.get_account_list.return_value = Mock(status_code=200)
     accounts.get_account_list.return_value.json.return_value = [{"account_id": "fixture"}]
     accounts.get_account_balance.return_value = Mock(status_code=200)
@@ -111,3 +113,34 @@ def test_unidentified_position_cannot_clear_overlap(monkeypatch: pytest.MonkeyPa
         source("SNEX")
     rows.return_value = [{"underlying_symbol": "snex", "symbol": "option"}]
     assert source("SNEX").has_overlap
+
+
+def test_webull_portfolio_aggregates_visible_accounts(monkeypatch: pytest.MonkeyPatch) -> None:
+    accounts = Mock()
+    trade = Mock()
+    trade.account_v2 = accounts
+    monkeypatch.setattr("thesis_system.brokers.portfolio.TradeClient", lambda _: trade)
+    accounts.get_account_list.return_value = Mock(status_code=200)
+    accounts.get_account_list.return_value.json.return_value = [
+        {"account_id": "cash"},
+        {"account_id": "margin"},
+    ]
+    accounts.get_account_balance.side_effect = [
+        Mock(
+            status_code=200,
+            json=lambda: {"total_asset_currency": "USD", "total_net_liquidation_value": "100"},
+        ),
+        Mock(
+            status_code=200,
+            json=lambda: {"total_asset_currency": "USD", "total_net_liquidation_value": "250"},
+        ),
+    ]
+    accounts.get_account_position.side_effect = [
+        Mock(status_code=200, json=lambda: [{"symbol": "MSFT"}]),
+        Mock(status_code=200, json=lambda: [{"underlying_symbol": "aapl"}]),
+    ]
+
+    record = WebullPortfolio(Mock())("AAPL")
+
+    assert record.equity == 350
+    assert record.has_overlap
