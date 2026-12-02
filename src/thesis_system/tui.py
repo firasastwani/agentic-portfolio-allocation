@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from threading import Event
 from typing import Any, ClassVar, cast
+from zoneinfo import ZoneInfo
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -85,11 +86,13 @@ def render_closed_assessment(state: RunState, store: Store) -> str:
             [*lines, "Assessment unavailable. Refresh the analysis records. No action."]
         )
     thesis = store.get_record("thesis", state["thesis_id"], Thesis)
+    market_close = close.session_close.astimezone(ZoneInfo("America/New_York"))
     lines.extend(
         [
             "Research assessment complete",
             f"{close.ticker} regular close: {close.price:,.2f} "
-            f"as of {close.session_close.isoformat()}",
+            f"on {market_close:%b %d, %Y at %I:%M %p %Z}",
+            f"Source: Session close {close.session_close.isoformat()}",
             f"Source: {close.source} ({close.adjustment_basis.replace('_', ' ')}); "
             f"retrieved {close.retrieved_at.isoformat()}",
         ]
@@ -202,7 +205,7 @@ class DetailScreen(ModalScreen[None]):
     def compose(self) -> ComposeResult:
         yield Static("Review notebook  ·  ↑↓ select  ·  Tab to scroll  ·  Esc back", id="legend")
         yield OptionList(*(Option(Text(title)) for title in self.sections))
-        yield RichLog(wrap=True, min_width=1)
+        yield RichLog(wrap=True, min_width=1, auto_scroll=False)
 
     def on_mount(self) -> None:
         self.query_one(OptionList).highlighted = 0
@@ -214,7 +217,7 @@ class DetailScreen(ModalScreen[None]):
         log.write(Text(title, style="bold cyan"))
         log.write("")
         log.write(self.sections[title])
-        log.scroll_home(animate=False)
+        log.scroll_home(animate=False, immediate=True)
 
 
 def claim_sections(payload: dict[str, Any]) -> dict[str, str]:
@@ -323,7 +326,7 @@ class ThesisApp(App[None]):
     #active, #usage, #action, Input { width: 100%; max-width: 88; }
     #action { height: auto; max-height: 6; border-left: thick #77bba8;
         padding: 0 2; color: #9de5cd; text-style: bold; }
-    DetailScreen OptionList { height: 35%; }
+    DetailScreen OptionList { height: 22%; min-height: 3; max-height: 6; }
     #legend { height: auto; color: #9de5cd; padding: 0 1; }
     #active { height: auto; max-height: 30%; padding: 0 1; color: $accent; overflow-y: auto; }
     #usage { height: 1; padding: 0 1; color: $text-muted; }
@@ -333,6 +336,7 @@ class ThesisApp(App[None]):
         Binding("ctrl+n", "new_chat", "New", priority=True),
         Binding("ctrl+r", "switch_chat", "Chats", priority=True),
         ("f2", "details", "Details"),
+        ("f3", "confirm_thesis", "Confirm thesis"),
         ("f1", "help", "Help"),
         ("escape", "cancel_draft", "Cancel draft"),
         ("ctrl+q", "quit", "Quit"),
@@ -509,10 +513,31 @@ class ThesisApp(App[None]):
         else:
             self.notify("Review details appear once a thesis has been parsed.")
 
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action == "confirm_thesis":
+            return bool(
+                self._claim_review
+                and self._can_confirm
+                and self._pending_thread
+                and not self._busy
+                and self.screen is self.screen_stack[0]
+            )
+        return super().check_action(action, parameters)
+
+    async def action_confirm_thesis(self) -> None:
+        if self.check_action("confirm_thesis", ()):
+            composer = self.query_one(Input)
+            if composer.value:
+                self.notify("Clear the composer to confirm the current thesis.")
+                return
+            composer.value = "confirm"
+            await composer.action_submit()
+
     def _prompt(self, action: str, placeholder: str) -> None:
         root = self.screen_stack[0]
         root.query_one("#action", Static).update(action)
         root.query_one(Input).placeholder = placeholder
+        self.refresh_bindings()
 
     def _claim_prompt(self, payload: dict[str, Any]) -> None:
         questions = payload["clarifications"]
@@ -523,7 +548,9 @@ class ThesisApp(App[None]):
                 "Answer this question…",
             )
         elif payload["ready"]:
-            self._prompt("Ready for research", "Type confirm to continue, or /edit to revise")
+            self._prompt(
+                "Ready for research  ·  F3 confirm thesis", "Type confirm or /edit to revise"
+            )
         else:
             self._prompt("Draft needs revision", "Type /edit to revise the thesis")
 

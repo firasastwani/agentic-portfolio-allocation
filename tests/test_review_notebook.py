@@ -78,17 +78,26 @@ def test_long_review_notebook(tmp_path: Path) -> None:
                 assert "THESIS REVIEW" in log and "confirm_if" not in log
                 assert QUESTIONS[1] not in log
                 app.save_screenshot(f"snex-{width}.svg", path=str(tmp_path))
+                composer.value = "unfinished answer"
                 await pilot.press("f2")
                 assert isinstance(app.screen, DetailScreen)
                 assert "2. Open" in app.screen.sections["Open questions"]
+                detail = app.screen.query_one(RichLog)
+                await pilot.pause()
+                assert detail.scroll_y == 0
                 app.save_screenshot(f"questions-{width}.svg", path=str(tmp_path))
-                await pilot.press("down", "enter")
+                await pilot.press("tab", "end")
+                await pilot.pause()
+                if width == 60:
+                    assert detail.scroll_y > 0
+                await pilot.press("shift+tab", "down", "enter")
+                assert detail.scroll_y == 0
                 assert isinstance(app.screen, DetailScreen)
                 assert "Supporting signals" in "\n".join(
                     line.text for line in app.screen.query_one(RichLog).lines
                 )
                 await pilot.press("escape")
-                assert composer.has_focus
+                assert composer.has_focus and composer.value == "unfinished answer"
                 for answer, expected in (
                     ("Commercial segment", "QUESTION 2"),
                     ("Fiscal Q4", "Ready for research"),
@@ -99,5 +108,11 @@ def test_long_review_notebook(tmp_path: Path) -> None:
                     await pilot.pause()
                     assert expected in str(app.query_one("#action", Static).render())
                 app.save_screenshot(f"ready-{width}.svg", path=str(tmp_path))
+                await pilot.press("f2", "f3", "escape")
+                assert app._can_confirm
+                await pilot.press("f3")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                assert not app.check_action("confirm_thesis", ())
 
     asyncio.run(interact())

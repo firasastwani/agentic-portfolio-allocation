@@ -231,6 +231,9 @@ def test_pilot_session_review(
                 await pilot.pause()
             transcript = "\n".join(line.text for line in app.query_one(RichLog).lines)
             if not regular:
+                if not fault:
+                    assert "Dec 01, 2026 at 04:00 PM EST" in transcript
+                    assert "T21:00:00+00:00" not in transcript
                 assert "Hypothesis:" not in transcript
                 await pilot.press("f2")
                 for _ in app._sections:
