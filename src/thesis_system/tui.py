@@ -177,6 +177,7 @@ class ThesisApp(App[None]):
             replay=replay,
         )
         self._claim_review = False
+        self._reply_available = False
         self._can_confirm = False
         self._pending_thread: str | None = None
         self._busy = False
@@ -309,6 +310,11 @@ class ThesisApp(App[None]):
                     self._start(Command(resume="confirm"), self._pending_thread)
                 elif text.startswith("edit ") and text[5:].strip():
                     self._start(Command(resume={"edit": text[5:]}), self._pending_thread)
+                elif self._reply_available and text != "confirm":
+                    if len(text) <= 4000:
+                        self._start(Command(resume={"reply": text}), self._pending_thread)
+                    else:
+                        self._say("Please keep each clarification under 4,001 characters.")
                 else:
                     self._say(
                         "Use edit followed by the complete revised thesis, or confirm when ready."
@@ -374,6 +380,9 @@ class ThesisApp(App[None]):
             self._claim_review = payload.get("stage") == "claims"
             if self._claim_review:
                 self._can_confirm = payload["ready"]
+                self._reply_available = payload.get("reply_available", False)
+                if draft := payload.get("draft"):
+                    self._say(f"Draft thesis: {draft}")
                 self._say(
                     f"Review {payload['tickers']} | {payload['direction']} | {payload['horizon']}"
                 )
@@ -387,7 +396,8 @@ class ThesisApp(App[None]):
                 for question in payload["clarifications"]:
                     self._say(question)
                 self._say(
-                    "Type edit followed by a revised thesis."
+                    ("Reply here to clarify. " if self._reply_available else "")
+                    + "Type edit followed by a revised thesis."
                     + (" Or type confirm." if self._can_confirm else "")
                 )
                 return

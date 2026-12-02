@@ -15,7 +15,7 @@ from thesis_system.config import ModelsConfig
 from thesis_system.domain.thesis import ClaimKind, Condition, FilingAssertion
 from thesis_system.models import chat_model, model_spec
 
-PROMPT_VERSION = "orchestrator.parse_thesis.v2"
+PROMPT_VERSION = "orchestrator.parse_thesis.v3"
 
 SYSTEM_PROMPT = """You parse a user's investment thesis into discrete, testable claims. You do
 not assess whether it is correct, research it, choose an instrument, size a position, or recommend
@@ -28,7 +28,9 @@ and invalidation conditions, each naming a metric or event and source; do not ma
 thresholds. If a falsifiable claim cannot be formed, omit it and add one concise clarification
 question. Set filing_assertion only if the entire claim is a historical reported revenue minimum
 or a reported insider purchase or sale with all required qualifiers supplied. Leave it empty for
-predictions and compound claims. Every claim remains untested. Return only the requested schema."""
+predictions and compound claims. When clarification dialogue is supplied, synthesize a concise draft_thesis from the original
+thesis and the user replies. Preserve uncertainty and use only facts the user supplied.
+Every claim remains untested. Return only the requested schema."""
 
 
 class ParsedClaim(BaseModel):
@@ -42,6 +44,7 @@ class ParsedClaim(BaseModel):
 
 
 class ThesisParse(BaseModel):
+    draft_thesis: str | None = Field(default=None, exclude_if=lambda value: value is None)
     tickers: list[str] = Field(default_factory=list)
     direction: Literal["bullish", "bearish", "neutral", "volatility"]
     horizon: str

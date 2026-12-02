@@ -21,6 +21,7 @@ from thesis_system.storage import Store
 class RunState(TypedDict, total=False):
     """Graph state holds IDs only; full records live in the store (plan section 3.4)."""
 
+    dialogue: list[tuple[str, str]]
     raw_thesis: str
     thesis_id: str
     preflight_reason: str

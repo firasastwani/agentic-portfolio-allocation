@@ -867,3 +867,12 @@ From the owner question rounds (November 30, 2026):
 - **Data budget:** $0 beyond Webull.
 - **Limits:** maximum loss per idea of 10% of equity (shares at 30% of notional); no per-name cap or warning.
 - **Exits:** scheduled, notify-only alerts by email, plus an on-demand `review` command.
+
+## Textual conversation and session UX
+
+1. Persist ordered turns per thesis. Gather clarification replies in the composer, bound the dialogue sent to the parser, and show the assembled thesis for editing before claim confirmation.
+2. Render public provider text deltas in a transient active response. Show named stages for structured work. On error or cancellation, discard unfinished output and retain the last confirmed state.
+3. Support keyboard and slash navigation for new and saved chats. Record provider-reported usage once per completed request and aggregate it by session across restarts. Distinguish missing fields from reported zeros.
+4. Keep a scrollable transcript and a reachable composer, help and status on small terminals. Verify clarification, session switching, incremental display and cancellation with recorded events and headless Textual tests. Run the offline suite, Ruff and mypy.
+
+Adapt OpenAI Codex interaction patterns in native Textual widgets. ChatWidget flushes its active cell to history on completion, and the resume picker filters session metadata and opens the selected thread with Enter. Use these patterns for the active response, keyboard picker and compact status. [ChatWidget](https://github.com/openai/codex/blob/main/codex-rs/tui/src/chatwidget.rs) · [Resume picker](https://github.com/openai/codex/blob/main/codex-rs/tui/src/resume_picker.rs)

@@ -64,14 +64,20 @@ def parse_thesis(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     """Parse and persist the only thesis record downstream nodes may consume."""
     parser = runtime.context.thesis_parser or OfflineThesisParser()
     invalid_symbol = False
+    dialogue = state.get("dialogue", [])
+    source = state["raw_thesis"]
+    if dialogue:
+        source += "\n\nClarification dialogue:\n" + "\n".join(
+            f"{speaker}: {message}" for speaker, message in dialogue
+        )
     try:
-        parsed = parser.parse(state["raw_thesis"])
+        parsed = parser.parse(source)
     except ValidationError as error:
         if not all(e["loc"] == ("tickers",) for e in error.errors()):
             raise
         invalid_symbol = True
         parsed = ThesisParse(direction="neutral", horizon="unknown")
-    thesis = _materialize_thesis(state["raw_thesis"], parsed, parser.model_name)
+    thesis = _materialize_thesis(parsed.draft_thesis or source, parsed, parser.model_name)
     runtime.context.store.put_record("thesis", thesis.id, thesis)
     runtime.context.store.audit(
         "thesis_parsed",
@@ -103,6 +109,9 @@ def confirm_claims(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     answer = interrupt(
         {
             "stage": "claims",
+            "draft": thesis.raw_text,
+            "reply_available": bool(thesis.clarification_questions)
+            and len(state.get("dialogue", [])) < 12,
             "thesis_id": thesis.id,
             "tickers": thesis.tickers,
             "direction": thesis.direction,
@@ -116,7 +125,16 @@ def confirm_claims(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         runtime.context.store.audit("claims_confirmed", {"thesis_id": thesis.id})
         return {"claims_confirmed": True}
     if isinstance(answer, dict) and isinstance(answer.get("edit"), str) and answer["edit"].strip():
-        return {"raw_thesis": answer["edit"].strip(), "claims_confirmed": False}
+        return {"raw_thesis": answer["edit"].strip(), "dialogue": [], "claims_confirmed": False}
+    if isinstance(answer, dict) and isinstance(answer.get("reply"), str):
+        reply = answer["reply"].strip()
+        turns = state.get("dialogue", [])
+        if thesis.clarification_questions and len(turns) < 12 and 0 < len(reply) <= 4000:
+            questions = "\n".join(thesis.clarification_questions)[:4000]
+            return {
+                "dialogue": [*turns, ("Assistant", questions), ("User", reply)],
+                "claims_confirmed": False,
+            }
     raise ValueError("Claim review requires a corrected thesis or confirmation of complete claims.")
 
 
