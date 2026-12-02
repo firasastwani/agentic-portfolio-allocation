@@ -6,6 +6,7 @@ from typing import Any, Literal, Self, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from thesis_system.domain.ladder import WalkPolicy
 from thesis_system.domain.ticket import Structure
 from thesis_system.errors import ConfigError
 
@@ -45,6 +46,7 @@ class RiskConfig(_Frozen):
     version: int
     limits: RiskLimits
     execution: ExecutionConfig = ExecutionConfig()
+    manual_walk: WalkPolicy = WalkPolicy()
 
 
 class ModelSpec(_Frozen):

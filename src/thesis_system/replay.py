@@ -4,13 +4,14 @@ from dataclasses import replace
 from pathlib import Path
 
 from langgraph.runtime import Runtime
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, ValidationError, field_validator
 
 from thesis_system.agents.filings import FrozenFiling
 from thesis_system.agents.public_sources import PublicSources
 from thesis_system.agents.thesis_parser import ThesisParse
 from thesis_system.config import MarketDataValidationConfig
 from thesis_system.domain.evidence import EvidenceCollectionAgent, ResearchEvidence
+from thesis_system.domain.ladder import ReplayPriceReference
 from thesis_system.domain.market import MarketSnapshot
 from thesis_system.domain.portfolio import PortfolioContext
 from thesis_system.domain.quant import QuantResult, ShareComparison
@@ -30,6 +31,7 @@ class RecordedEvidence(BaseModel):
 
 
 class ReplayCase(BaseModel):
+    price_reference: ReplayPriceReference | None = None
     provenance_note: str | None = Field(
         default=None, max_length=1200, exclude_if=lambda v: v is None
     )
@@ -41,6 +43,14 @@ class ReplayCase(BaseModel):
     evidence: list[RecordedEvidence]
     frozen_filings: list[FrozenFiling] | None = Field(default=None, max_length=32)
     recorded_comparison: ShareComparison | None = None
+
+    @field_validator("price_reference", mode="before")
+    @classmethod
+    def _usable_reference(cls, value: object) -> ReplayPriceReference | None:
+        try:
+            return ReplayPriceReference.model_validate(value) if value is not None else None
+        except ValidationError:
+            return None
 
     def replay_quant(self, state: RunState, runtime: Runtime[RunContext]) -> RunState:
         if self.recorded_comparison is None or runtime.context.quant_sandbox is not None:
@@ -115,6 +125,7 @@ def replay_context(
         context,
         review_clock=lambda: case.observed_at,
         replay_provenance=case.provenance_note,
+        replay_price_reference=case.price_reference,
         thesis_parser=providers,
         market_data=pipeline,
         portfolio_source=providers.portfolio,

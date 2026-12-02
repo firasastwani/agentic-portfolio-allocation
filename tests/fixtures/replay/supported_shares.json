@@ -1,5 +1,14 @@
 {
   "raw_thesis": "DEMO margins will improve next quarter.",
+  "price_reference": {
+    "source": "fixture:independent-share-cap-and-tick",
+    "snapshot_hash": "9e34b1bb14b823bfb264f33b154f5279fa550b063694a8d55424160e22410760",
+    "symbols": ["DEMO"],
+    "as_of": "2026-11-30T15:00:00Z",
+    "fair_upper": "99.85",
+    "tick": "0.05",
+    "fees_per_unit": "0.20"
+  },
   "parsed": {
     "tickers": [
       "DEMO"

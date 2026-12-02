@@ -30,6 +30,7 @@ from thesis_system.domain.ticket import DISCLAIMER, Ticket
 from thesis_system.graph.build import build_graph
 from thesis_system.graph.state import RunContext, RunState
 from thesis_system.ids import new_id
+from thesis_system.manual_ladder import manual_preview
 from thesis_system.market_data import (
     HistoricalCache,
     MarketDataPipeline,
@@ -68,6 +69,8 @@ def render_ticket(ticket: Ticket) -> str:
     ]
     if ticket.replay_provenance:
         lines.append(f"Replay clock {ticket.created_at.isoformat()}. {ticket.replay_provenance}")
+    if ticket.manual_ladder:
+        lines.append(ticket.manual_ladder.display())
     if proposal := (d.vertical_comparison or d.option_comparison or d.share_comparison):
         unit = (
             "verticals"
@@ -383,6 +386,12 @@ def main() -> None:
         "--replay", type=Path, help="Run a frozen offline replay without credentials"
     )
     modes.add_argument(
+        "--replay-ladder",
+        nargs="+",
+        metavar="ARG",
+        help="Preview unfilled manual attempts: WORKSPACE TICKET_ID CAPTURE [CAPTURE ...]",
+    )
+    modes.add_argument(
         "--review-due",
         type=Path,
         metavar="WORKSPACE",
@@ -414,6 +423,47 @@ def main() -> None:
         help="Review every recorded open position using local observations",
     )
     args = parser.parse_args()
+    if args.replay_ladder:
+        if len(args.replay_ladder) < 3:
+            parser.error("Expected WORKSPACE TICKET_ID and at least one replay capture.")
+        workspace, ticket_id, *captures = args.replay_ladder
+        db = Path(workspace) / "state.db"
+        if not db.is_file():
+            parser.error("Offline workspace must already contain state.db")
+        store = Store(db)
+        if store.latest_review(ticket_id) == "rejected":
+            parser.error("The ticket was rejected.")
+        ticket = store.get_ticket(ticket_id, verify_hash=True)
+        if (
+            ticket is None
+            or not ticket.manual_ladder
+            or not ticket.manual_ladder.portfolio_deadline
+        ):
+            parser.error("This ticket has no eligible offline ladder.")
+        preview = ticket.manual_ladder
+        deadline = ticket.manual_ladder.portfolio_deadline
+        config = Path("config")
+        risk = load_risk_config(config / "risk.toml")
+        validation = load_app_config(config / "app.toml").market_data.validation
+        for path in captures:
+            capture = ReplayCase.model_validate_json(Path(path).read_bytes())
+            if capture.price_reference is None:
+                parser.error("Missing independent offline price reference.")
+            preview = manual_preview(
+                ticket,
+                capture.snapshot,
+                capture.price_reference,
+                risk.limits,
+                validation,
+                capture.observed_at,
+                preview.policy,
+                deadline,
+                preview,
+            )
+            print(preview.display())
+            if preview.reason:
+                break
+        return
     if args.monitor_tick or args.review_open:
         workspace = args.monitor_tick or args.review_open
         db = workspace / "state.db"

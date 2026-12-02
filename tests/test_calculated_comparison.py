@@ -4,6 +4,7 @@ import os
 import sqlite3
 from dataclasses import replace
 from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from shutil import copytree
 
@@ -16,9 +17,11 @@ from tests.conftest import REPO_ROOT
 from tests.test_financial_bootstrap import BODIES
 from tests.test_quant_lifecycle import SOURCE, SUITE
 from thesis_system.config import RiskConfig, load_app_config
+from thesis_system.domain.ladder import ReplayPriceReference
 from thesis_system.domain.quant import QuantResult
 from thesis_system.graph.build import build_graph
 from thesis_system.graph.state import RunContext
+from thesis_system.manual_ladder import snapshot_digest
 from thesis_system.quant.authoring import AuthoredArtifacts
 from thesis_system.quant.construction import ConstructionContext, ConstructionRequest
 from thesis_system.quant.workflow import build_tool
@@ -103,6 +106,16 @@ def test_calculated_graph_reuses_promotions_and_binds_archive(
                 contrary.item.statement = "Synthetic counterpoint to the margin thesis."
                 case.evidence.append(contrary)
             case.snapshot.option_chain.append(short)
+            if scenario in {"vertical_call", "vertical_put", "vertical_haircut"}:
+                case.price_reference = ReplayPriceReference(
+                    snapshot_hash=snapshot_digest(case.snapshot),
+                    symbols=[quote.contract_symbol, short.contract_symbol],
+                    as_of=case.observed_at,
+                    source="fixture:independent-vertical-cap-and-package-tick",
+                    fair_upper=Decimal("0.97"),
+                    tick=Decimal("0.05"),
+                    fees_per_unit=Decimal(2),
+                )
         active = Store(tmp_path / "empty.db") if scenario == "missing_receipt" else store
         ctx = replay_context(
             RunContext(store=active, risk=risk), case, tmp_path, cfg.market_data.validation
@@ -173,6 +186,11 @@ def test_calculated_graph_reuses_promotions_and_binds_archive(
                 assert ticket.structure == ("put_debit_spread" if is_put else "call_debit_spread")
                 units = 3 if scenario == "vertical_haircut" else 6
                 assert spread.quantity == units
+                if case.price_reference:
+                    ladder = ticket.manual_ladder
+                    assert ladder and ladder.quantity == units
+                    assert ladder.prices == [Decimal(".90"), Decimal(".95")]
+                    assert ladder.display() in journal
                 assert (ticket.quantity, ticket.limit_price, ticket.max_loss, spread.fees) == (
                     units,
                     1.0,

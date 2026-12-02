@@ -3,11 +3,14 @@
 It does no analysis itself (plan section 3.1).
 """
 
+from datetime import timedelta
+
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
 from thesis_system.agents.decision import review_vertical_ticket
 from thesis_system.agents.thesis_parser import PROMPT_VERSION, OfflineThesisParser, ThesisParse
+from thesis_system.domain.ladder import ManualLadder
 from thesis_system.domain.market import MarketSnapshot
 from thesis_system.domain.portfolio import PortfolioContext
 from thesis_system.domain.quant import QuantResult
@@ -16,6 +19,7 @@ from thesis_system.domain.ticket import Decision, Ticket
 from thesis_system.graph.state import RunContext, RunState
 from thesis_system.ids import new_id
 from thesis_system.journal import write_journal
+from thesis_system.manual_ladder import manual_preview
 from thesis_system.market_data.validation import MarketDataValidationReport
 from thesis_system.risk import check_ticket_limits, max_loss, position_notional, reviewed_quantity
 from thesis_system.storage import ApprovalDecision
@@ -158,6 +162,29 @@ def assemble_ticket(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         if ticket.max_loss is None or ticket.equity_at_ticket is None:
             raise ValueError("A ticket with a structure must state max loss and equity.")
         check_ticket_limits(ticket.structure, ticket.max_loss, ticket.equity_at_ticket, risk.limits)
+    reference = runtime.context.replay_price_reference
+    pipeline = runtime.context.market_data
+    if not ticket.structure:
+        ticket.manual_ladder = ManualLadder(reason="No trade was recommended.")
+    elif reference and pipeline and ticket.snapshot_id:
+        snapshot = store.get_record("market_snapshot", ticket.snapshot_id, MarketSnapshot)
+        ticket.manual_ladder = manual_preview(
+            ticket,
+            snapshot,
+            reference,
+            risk.limits,
+            pipeline.validation_policy,
+            ticket.created_at,
+            risk.manual_walk,
+            store.get_record(
+                "portfolio", state["portfolio_snapshot_id"], PortfolioContext
+            ).retrieved_at
+            + timedelta(seconds=risk.limits.portfolio_max_age_seconds),
+        )
+    else:
+        ticket.manual_ladder = ManualLadder(
+            reason="Independent fair cap, tick and fee reference unavailable."
+        )
     store.save_ticket(ticket)
     if runtime.context.journal_dir is not None:
         write_journal(runtime.context.journal_dir, ticket, store, state.get("evidence_ids", []))

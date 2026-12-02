@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from thesis_system.domain.ladder import ManualLadder
 from thesis_system.domain.quant import (
     ComparisonProvenance,
     LongOptionComparison,
@@ -80,6 +81,7 @@ class Ticket(BaseModel):
     snapshot_id: str | None = None
     quant_result_ids: list[str] = Field(default_factory=list)
     disclaimer: str = DISCLAIMER
+    manual_ladder: ManualLadder | None = Field(default=None, exclude_if=lambda value: value is None)
     replay_provenance: str | None = Field(default=None, exclude_if=lambda value: value is None)
     comparison_provenance: ComparisonProvenance | None = Field(
         default=None, exclude_if=lambda v: v is None

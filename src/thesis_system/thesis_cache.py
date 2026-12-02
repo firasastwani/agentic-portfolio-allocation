@@ -72,6 +72,8 @@ def policy_hash(ctx: RunContext) -> str:
     policy["limits"]["allowed_structures"].sort()
     if ctx.market_data:
         policy["market_validation"] = ctx.market_data.validation_policy.model_dump(mode="json")
+    if ctx.replay_price_reference:
+        policy["manual_price_reference"] = ctx.replay_price_reference.model_dump(mode="json")
     return digest(json.dumps(policy, sort_keys=True).encode())
 
 

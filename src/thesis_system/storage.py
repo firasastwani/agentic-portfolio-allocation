@@ -246,10 +246,17 @@ class Store:
                 ),
             )
 
-    def get_ticket(self, ticket_id: str) -> Ticket | None:
+    def get_ticket(self, ticket_id: str, *, verify_hash: bool = False) -> Ticket | None:
         with self._connect() as conn:
-            row = conn.execute("SELECT body FROM ticket WHERE id = ?", (ticket_id,)).fetchone()
-        return Ticket.model_validate_json(row[0]) if row else None
+            row = conn.execute(
+                "SELECT body, content_hash FROM ticket WHERE id = ?", (ticket_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        ticket = Ticket.model_validate_json(row[0])
+        if verify_hash and (ticket.id != ticket_id or ticket.content_hash() != row[1]):
+            return None
+        return ticket
 
     def record_approval(
         self,

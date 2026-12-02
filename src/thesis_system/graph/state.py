@@ -8,6 +8,7 @@ from typing import Annotated, Literal, TypedDict
 from thesis_system.agents.thesis_parser import ThesisParser
 from thesis_system.config import QuantSandboxConfig, RiskConfig
 from thesis_system.domain.evidence import EvidenceCollectionAgent, ResearchEvidence
+from thesis_system.domain.ladder import ReplayPriceReference
 from thesis_system.domain.portfolio import PortfolioContext
 from thesis_system.domain.thesis import Thesis
 from thesis_system.market_data.pipeline import MarketDataPipeline
@@ -51,3 +52,4 @@ class RunContext:
         Callable[[EvidenceCollectionAgent, Thesis], Sequence[ResearchEvidence]] | None
     ) = None
     review_clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    replay_price_reference: ReplayPriceReference | None = None
