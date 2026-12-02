@@ -70,14 +70,18 @@ def parse_thesis(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         source += "\n\nClarification dialogue:\n" + "\n".join(
             f"{speaker}: {message}" for speaker, message in dialogue
         )
+    assemble = getattr(parser, "assemble", None)
+    assembled = assemble(source) if dialogue and assemble else None
     try:
-        parsed = parser.parse(source)
+        parsed = parser.parse(assembled or source)
     except ValidationError as error:
         if not all(e["loc"] == ("tickers",) for e in error.errors()):
             raise
         invalid_symbol = True
         parsed = ThesisParse(direction="neutral", horizon="unknown")
-    thesis = _materialize_thesis(parsed.draft_thesis or source, parsed, parser.model_name)
+    thesis = _materialize_thesis(
+        assembled or parsed.draft_thesis or source, parsed, parser.model_name
+    )
     runtime.context.store.put_record("thesis", thesis.id, thesis)
     runtime.context.store.audit(
         "thesis_parsed",

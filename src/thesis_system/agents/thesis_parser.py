@@ -5,6 +5,7 @@ user text into a typed parse; it never receives market, account, or execution da
 """
 
 import re
+from collections.abc import Callable
 from datetime import date
 from typing import Literal, Protocol
 
@@ -28,8 +29,9 @@ and invalidation conditions, each naming a metric or event and source; do not ma
 thresholds. If a falsifiable claim cannot be formed, omit it and add one concise clarification
 question. Set filing_assertion only if the entire claim is a historical reported revenue minimum
 or a reported insider purchase or sale with all required qualifiers supplied. Leave it empty for
-predictions and compound claims. When clarification dialogue is supplied, synthesize a concise draft_thesis from the original
-thesis and the user replies. Preserve uncertainty and use only facts the user supplied.
+predictions and compound claims. When clarification dialogue is supplied, synthesize a concise
+draft_thesis from the original thesis and the user replies.
+Preserve uncertainty and use only facts the user supplied.
 Every claim remains untested. Return only the requested schema."""
 
 
@@ -75,12 +77,39 @@ class ThesisParser(Protocol):
 class LangChainThesisParser:
     """Synchronous adapter because LangGraph invokes this node synchronously."""
 
-    def __init__(self, models: ModelsConfig) -> None:
+    def __init__(
+        self, models: ModelsConfig, on_delta: Callable[[str | None], None] | None = None
+    ) -> None:
+        self._on_delta = on_delta
         self._models = models
 
     @property
     def model_name(self) -> str:
         return model_spec("orchestrator", self._models).model
+
+    def assemble(self, dialogue: str) -> str:
+        model = chat_model("orchestrator", self._models)
+        parts = []
+        for chunk in model.stream(
+            [
+                (
+                    "system",
+                    "Write the user's investment thesis as an editable paragraph. "
+                    "Preserve uncertainty. Use only supplied facts. Output only the draft.",
+                ),
+                ("human", dialogue),
+            ]
+        ):
+            delta = str(chunk.text)
+            if self._on_delta is not None:
+                self._on_delta(delta)
+            parts.append(delta)
+        if self._on_delta is not None:
+            self._on_delta(None)
+        draft = "".join(parts).strip()
+        if not draft:
+            raise ValueError("No draft returned")
+        return draft
 
     def parse(self, raw_thesis: str) -> ThesisParse:
         model: BaseChatModel = chat_model("orchestrator", self._models)
