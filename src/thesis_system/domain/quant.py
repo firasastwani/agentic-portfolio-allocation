@@ -4,7 +4,7 @@ import hashlib
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from thesis_system.domain.market import MarketSnapshot
 
@@ -18,8 +18,11 @@ class ComparisonThesis(BaseModel):
 
 
 class ComparisonCandidate(BaseModel):
-    structure: Literal["no_trade", "shares", "long_call", "long_put"]
+    structure: Literal[
+        "no_trade", "shares", "long_call", "long_put", "call_debit_spread", "put_debit_spread"
+    ]
     contract_symbol: str | None = None
+    short_symbol: str | None = Field(default=None, exclude_if=lambda x: x is None)
 
 
 class ComparisonInput(BaseModel):
@@ -28,6 +31,7 @@ class ComparisonInput(BaseModel):
     candidates: list[ComparisonCandidate]
     max_loss_usd: float = Field(gt=0, allow_inf_nan=False)
     share_loss_fraction: float = Field(gt=0, le=1)
+    vertical_fee_per_leg: float = Field(default=1, gt=0, allow_inf_nan=False)
 
 
 class ComparisonProvenance(BaseModel):
@@ -98,6 +102,16 @@ class LongOptionComparison(InstrumentComparison):
     expiry: date
     multiplier: int = Field(gt=0, strict=True)
     break_even: float = Field(gt=0, allow_inf_nan=False)
+
+
+class VerticalComparison(LongOptionComparison):
+    """One long contract and one written contract per spread, opened together."""
+
+    model_config = ConfigDict(extra="forbid")
+    short_symbol: str = Field(min_length=1)
+    short_strike: float = Field(gt=0, allow_inf_nan=False)
+    long_ask: float = Field(gt=0, allow_inf_nan=False)
+    short_bid: float = Field(gt=0, allow_inf_nan=False)
 
 
 class QuantResult(BaseModel):

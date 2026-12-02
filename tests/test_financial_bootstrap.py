@@ -96,6 +96,9 @@ def compare(p):
         if kind == "no_trade":
             continue
         option = {}
+        fees = 0
+        label = candidate["contract_symbol"] or kind
+        output_key = "share_comparison" if kind == "shares" else "option_comparison"
         if kind == "shares":
             price = spot
             units = int(cap // (price*p["share_loss_fraction"]))
@@ -108,11 +111,24 @@ def compare(p):
             keys = ("contract_symbol", "right", "strike", "expiry", "multiplier")
             option = {k: quote[k] for k in keys}
             option["break_even"] = strike + move*price
-        gains[candidate["contract_symbol"] or kind] = round(gain, 8)
+            if candidate.get("short_symbol"):
+                short = quotes[candidate["short_symbol"]]
+                debit = Decimal(str(price)) - Decimal(str(short["bid"]))
+                provision = 2*Decimal(str(p["vertical_fee_per_leg"]))
+                units = int(Decimal(str(cap)) // (debit*m + provision))
+                fees, price = float(units*provision), float(debit)
+                intrinsic = max(0,move*(terminal-strike))-max(0,move*(terminal-short["strike"]))
+                gain = units*m*(intrinsic-price)-fees
+                option.update(short_symbol=short["contract_symbol"], short_strike=short["strike"],
+                              long_ask=quote["ask"], short_bid=short["bid"],
+                              break_even=strike+move*float(debit+provision/m))
+                output_key = "vertical_comparison"
+                label += "/" + short["contract_symbol"]
+        gains[label] = round(gain, 8)
         if gain > best_gain:
             best_gain = gain
-            best = {"option_comparison" if option else "share_comparison": dict(
-                ticker=market["ticker"], quantity=units, limit_price=price, fees=0,
+            best = {output_key: dict(
+                ticker=market["ticker"], quantity=units, limit_price=price, fees=fees,
                 shares="Shares use the policy loss fraction.", no_trade="No trade has zero P&L.",
                 options="Eligible long options risk the debit.",
                 exit_plan="Review at scenario expiry.", change_mind="Revisit if the claim fails.",

@@ -6,6 +6,7 @@ It does no analysis itself (plan section 3.1).
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
+from thesis_system.agents.decision import review_vertical_ticket
 from thesis_system.agents.thesis_parser import PROMPT_VERSION, OfflineThesisParser, ThesisParse
 from thesis_system.domain.market import MarketSnapshot
 from thesis_system.domain.portfolio import PortfolioContext
@@ -18,6 +19,7 @@ from thesis_system.journal import write_journal
 from thesis_system.market_data.validation import MarketDataValidationReport
 from thesis_system.risk import check_ticket_limits, max_loss, position_notional, reviewed_quantity
 from thesis_system.storage import ApprovalDecision
+from thesis_system.verticals import vertical_structure
 
 
 def _materialize_thesis(raw_thesis: str, parsed: ThesisParse, model: str) -> Thesis:
@@ -106,7 +108,9 @@ def assemble_ticket(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         snapshot_id=state.get("market_snapshot_id"),
         quant_result_ids=state.get("quant_result_ids", []),
     )
-    proposal = decision.option_comparison or decision.share_comparison
+    proposal = (
+        decision.vertical_comparison or decision.option_comparison or decision.share_comparison
+    )
     if len(ticket.quant_result_ids) == 1:
         result = store.get_record("quant_result", ticket.quant_result_ids[0], QuantResult)
         ticket.comparison_provenance = result.comparison_provenance
@@ -128,8 +132,21 @@ def assemble_ticket(state: RunState, runtime: Runtime[RunContext]) -> RunState:
             share_notional=position_notional(proposal.limit_price, quantity),
             fees=proposal.fees,
         )
-        if option := decision.option_comparison:
-            ticket.structure = "long_call" if option.right == "call" else "long_put"
+        if vertical := decision.vertical_comparison:
+            ticket.decision.vertical_comparison = vertical.model_copy(
+                update={
+                    "quantity": quantity,
+                    "fees": position_notional(risk.limits.vertical_fee_per_leg, quantity, 2),
+                }
+            )
+        if option := ticket.decision.vertical_comparison or decision.option_comparison:
+            ticket.structure = (
+                vertical_structure(option.right)
+                if decision.vertical_comparison
+                else "long_call"
+                if option.right == "call"
+                else "long_put"
+            )
             ticket.max_loss = max_loss(
                 ticket.structure,
                 risk.limits,
@@ -163,7 +180,7 @@ def human_gate(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     decision: ApprovalDecision = "approved" if answer == "approve" else "rejected"
     now = runtime.context.review_clock()
     deadline = None
-    option = ticket.decision.option_comparison
+    option = ticket.decision.vertical_comparison or ticket.decision.option_comparison
     if decision == "approved" and (origin := ticket.comparison_provenance):
         try:
             if ticket.snapshot_id is None or runtime.context.market_data is None:
@@ -190,10 +207,20 @@ def human_gate(state: RunState, runtime: Runtime[RunContext]) -> RunState:
             decision = "rejected"
             store.audit("comparison_provenance_rejected", {"ticket_id": ticket.id})
     if decision == "approved" and option is not None:
+        if ticket.decision.vertical_comparison and not review_vertical_ticket(
+            ticket, state, runtime
+        ):
+            decision = "rejected"
+            store.audit("vertical_review_rejected", {"ticket_id": ticket.id})
         pipeline = runtime.context.market_data
         if pipeline and ticket.snapshot_id:
             snapshot = store.get_record("market_snapshot", ticket.snapshot_id, MarketSnapshot)
             deadline = pipeline.option_review_deadline(snapshot, option.contract_symbol, now)
+            if vertical := ticket.decision.vertical_comparison:
+                short_deadline = pipeline.option_review_deadline(
+                    snapshot, vertical.short_symbol, now
+                )
+                deadline = min(deadline, short_deadline) if deadline and short_deadline else None
         if deadline is None:
             decision = "rejected"
             store.audit("option_review_expired", {"ticket_id": ticket.id})

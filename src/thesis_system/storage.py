@@ -108,7 +108,9 @@ class Store:
             """).fetchall()
         return [Ticket.model_validate_json(row[0]) for row in rows]
 
-    def promotion_evidence(self, tool_id: str, version: int, content_hash: str) -> str | None:
+    def promotion_evidence(
+        self, tool_id: str, version: int, content_hash: str, *, verticals: bool = False
+    ) -> str | None:
         with self._connect() as conn:
             row = conn.execute(
                 """
@@ -116,9 +118,10 @@ class Store:
                 WHERE kind='tool_promoted' AND json_extract(payload,'$.tool_id')=?
                   AND json_extract(payload,'$.version')=?
                   AND json_extract(payload,'$.content_hash')=?
+                  AND (?=0 OR json_extract(payload,'$.verified_verticals')=1)
                 ORDER BY id DESC LIMIT 1
             """,
-                (tool_id, version, content_hash),
+                (tool_id, version, content_hash, verticals),
             ).fetchone()
         return str(row[0]) if row and row[0] else None
 

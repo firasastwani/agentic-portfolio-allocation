@@ -27,6 +27,7 @@ class _Frozen(BaseModel):
 
 
 class RiskLimits(_Frozen):
+    vertical_fee_per_leg: float = Field(default=1, gt=0, allow_inf_nan=False)
     portfolio_max_age_seconds: int = Field(default=120, gt=0)
     material_haircut_pct: int = Field(default=50, ge=1, le=100)
     max_loss_pct_equity: float = Field(gt=0, le=1)

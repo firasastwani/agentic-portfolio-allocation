@@ -225,6 +225,8 @@ def _transition(
         or obs.opened_at < ticket.created_at
     ):
         return invalid("unreviewed_or_mismatched_ticket")
+    if ticket.decision.vertical_comparison:
+        return invalid("vertical_position_monitor_unavailable")
     if row and row[1]:
         return MonitorResult(status="skipped", reasons=["position_closed"])
     entry = obs.entry or EntryBaseline()

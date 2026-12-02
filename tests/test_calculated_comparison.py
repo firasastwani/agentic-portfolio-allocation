@@ -3,6 +3,7 @@
 import os
 import sqlite3
 from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from shutil import copytree
 
@@ -62,6 +63,12 @@ def test_calculated_graph_reuses_promotions_and_binds_archive(
         "tampered",
         "altered_output",
         "missing_receipt",
+        "vertical_call",
+        "vertical_put",
+        "vertical_haircut",
+        "vertical_thin",
+        "vertical_stale",
+        "vertical_no_evidence",
     ):
         case = ReplayCase.model_validate_json(
             (REPO_ROOT / "tests/fixtures/replay/option_market.json").read_bytes()
@@ -72,6 +79,30 @@ def test_calculated_graph_reuses_promotions_and_binds_archive(
         quote.bid, quote.ask = 2.1, 2.2
         if scenario == "illiquid":
             quote.open_interest = 0
+        if scenario.startswith("vertical_"):
+            is_put = scenario == "vertical_put"
+            if is_put:
+                case.parsed.direction = "bearish"
+                quote.right = "put"
+                quote.contract_symbol = quote.contract_symbol.replace("C", "P")
+            short = quote.model_copy(deep=True)
+            short.strike = 90 if is_put else 110
+            short.contract_symbol = quote.contract_symbol[:-8] + (
+                "00090000" if is_put else "00110000"
+            )
+            short.bid, short.ask = 1.2, 1.3
+            if scenario == "vertical_thin":
+                short.open_interest = 0
+            if scenario == "vertical_stale":
+                short.provenance.as_of -= timedelta(seconds=100)
+            if scenario == "vertical_no_evidence":
+                case.evidence.clear()
+            if scenario == "vertical_haircut":
+                contrary = case.evidence[0].model_copy(deep=True)
+                contrary.item.direction = "contradicts"
+                contrary.item.statement = "Synthetic counterpoint to the margin thesis."
+                case.evidence.append(contrary)
+            case.snapshot.option_chain.append(short)
         active = Store(tmp_path / "empty.db") if scenario == "missing_receipt" else store
         ctx = replay_context(
             RunContext(store=active, risk=risk), case, tmp_path, cfg.market_data.validation
@@ -119,7 +150,50 @@ def test_calculated_graph_reuses_promotions_and_binds_archive(
                 f"{saved.id} v{saved.version}",
             )
         )
-        if scenario == "illiquid":
+        if scenario.startswith("vertical_"):
+            spread = ticket.decision.vertical_comparison
+            if scenario == "vertical_thin":
+                assert spread is None and ticket.structure == "long_call"
+                with sqlite3.connect(tmp_path / "main.db") as conn:
+                    row = conn.execute(
+                        """SELECT payload FROM audit_event WHERE kind='comparison_legs_excluded'
+                        AND json_extract(payload,'$.snapshot_id')=?""",
+                        (ticket.snapshot_id,),
+                    ).fetchone()
+                assert (
+                    row
+                    and short.contract_symbol in row[0]
+                    and "option_open_interest_too_low" in row[0]
+                )
+            elif scenario == "vertical_no_evidence":
+                assert spread is None and ticket.decision.outcome == "wait"
+            else:
+                assert spread and spread.contract_symbol == quote.contract_symbol
+                assert spread.short_symbol == short.contract_symbol
+                assert ticket.structure == ("put_debit_spread" if is_put else "call_debit_spread")
+                units = 3 if scenario == "vertical_haircut" else 6
+                assert spread.quantity == units
+                assert (ticket.quantity, ticket.limit_price, ticket.max_loss, spread.fees) == (
+                    units,
+                    1.0,
+                    units * 102,
+                    units * 2,
+                )
+                assert spread.break_even == (98.98 if is_put else 101.02)
+                assert (
+                    active.promotion_evidence(
+                        saved.id, saved.version, saved.content_hash, verticals=True
+                    )
+                    == provenance.gate_hash
+                )
+                assert spread.short_symbol in journal and spread.contract_symbol in journal
+            if scenario == "vertical_stale":
+
+                def delayed_clock(now: datetime = case.observed_at) -> datetime:
+                    return now + timedelta(seconds=21)
+
+                ctx = replace(ctx, review_clock=delayed_clock)
+        elif scenario == "illiquid":
             assert ticket.structure == "shares" and ticket.quantity == 23
             assert quant.outputs["scenario_pnl_usd"] == {"no_trade": 0, "shares": 230}
         else:
@@ -145,7 +219,7 @@ def test_calculated_graph_reuses_promotions_and_binds_archive(
                     (quant.id,),
                 )
         end = graph.invoke(Command(resume="approve"), config, context=ctx)
-        if scenario in {"tampered", "altered_output"}:
+        if scenario in {"tampered", "altered_output", "vertical_stale"}:
             assert end["approval"] == "rejected" and "placed" not in end
         else:
             assert end["approval"] == "approved" and end["placed"] == "not_placed"

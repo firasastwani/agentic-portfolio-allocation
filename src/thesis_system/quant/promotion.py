@@ -127,6 +127,7 @@ def promote_candidate(
             "content_hash": promoted.content_hash,
             "tier": promoted.tier,
             "gate_evidence_hash": gate.evidence_hash,
+            "verified_verticals": gate.verified_verticals,
         }
         store.audit("tool_promoted", payload)
         if prior is not None and promoted.canonical:

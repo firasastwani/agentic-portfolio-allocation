@@ -91,6 +91,21 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy src tests
 ```
 
+## Reviewing a vertical debit spread
+
+A vertical draft specifies one purchased contract and one written contract per unit,
+with the same underlying, right, expiry and multiplier. The net debit limit uses the
+long ask less the short bid. Risk policy v4 reserves a configurable USD 1 per leg per
+unit for fees. Calibrate this allowance to the applicable charges before live use.
+The maximum modeled expiration loss is the package debit times the multiplier and
+reviewed units, plus those fees. Both legs must pass liquidity and freshness checks.
+Approval expires at the earlier quote deadline or session close and records
+`not_placed`. The position monitor currently supports shares and single long options.
+
+Verticals require a comparison tool with a local promotion receipt covering independent
+call and put vertical holdouts. A legacy receipt requires a newly gated promotion to
+qualify. The offline Docker replay uses synthetic quotes and a simulated author.
+
 ## Layout
 
 ```text

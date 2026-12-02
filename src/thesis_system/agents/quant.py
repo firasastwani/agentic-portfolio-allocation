@@ -1,10 +1,13 @@
 """Host-controlled quant coordinator; no model output can bypass saved-tool gates."""
 
 import hashlib
+from datetime import date
+from itertools import combinations
+from typing import Literal
 
 from langgraph.runtime import Runtime
 
-from thesis_system.domain.market import MarketSnapshot
+from thesis_system.domain.market import MarketSnapshot, OptionQuote
 from thesis_system.domain.portfolio import PortfolioContext
 from thesis_system.domain.quant import (
     ComparisonCandidate,
@@ -21,6 +24,7 @@ from thesis_system.quant.generalization import enqueue_after_use
 from thesis_system.quant.registry import search
 from thesis_system.quant.runtime import payload_bytes, run_saved_tool
 from thesis_system.quant.workflow import bootstrap
+from thesis_system.verticals import vertical_debit, vertical_structure
 
 
 def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
@@ -99,25 +103,82 @@ def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         if thesis.direction == "bullish" and "shares" in limits.allowed_structures:
             choices.append(ComparisonCandidate(structure="shares"))
         chain = []
+        tool = selected[0]
+        verticals_verified = (
+            runtime.context.store.promotion_evidence(
+                tool.id, tool.version, tool.content_hash, verticals=True
+            )
+            == gate_evidence[tool.id]
+        )
+        pairs: dict[tuple[date, str, int | None], list[OptionQuote]] = {}
         for quote in snapshot.option_chain:
-            structure = "long_call" if quote.right == "call" else "long_put"
+            structure: Literal["long_call", "long_put"] = (
+                "long_call" if quote.right == "call" else "long_put"
+            )
+            single_allowed = structure in limits.allowed_structures
+            pair_allowed = (
+                verticals_verified and vertical_structure(quote.right) in limits.allowed_structures
+            )
             if (
                 quote.contract_symbol in eligible
-                and structure in limits.allowed_structures
+                and (single_allowed or pair_allowed)
                 and (thesis.direction, quote.right) in {("bullish", "call"), ("bearish", "put")}
                 and quote.multiplier
                 and quote.implied_volatility is not None
                 and quote.expiry > now.date()
             ):
-                choices.append(
-                    ComparisonCandidate(
-                        structure="long_call" if quote.right == "call" else "long_put",
-                        contract_symbol=quote.contract_symbol,
+                if single_allowed:
+                    choices.append(
+                        ComparisonCandidate(
+                            structure=structure, contract_symbol=quote.contract_symbol
+                        )
                     )
-                )
+                if pair_allowed:
+                    pairs.setdefault((quote.expiry, quote.right, quote.multiplier), []).append(
+                        quote
+                    )
                 chain.append(quote)
+        for group in pairs.values():
+            for long, short in combinations(
+                sorted(group, key=lambda q: q.strike, reverse=group[0].right == "put"), 2
+            ):
+                spread = vertical_structure(long.right)
+                if vertical_debit(long, short, limits.vertical_fee_per_leg) is not None:
+                    choices.append(
+                        ComparisonCandidate(
+                            structure=spread,
+                            contract_symbol=long.contract_symbol,
+                            short_symbol=short.contract_symbol,
+                        )
+                    )
+        rejected = {
+            row.contract_symbol: [issue.code for issue in row.issues]
+            for row in report.contracts
+            if not row.usable
+        }
+        omitted = {leg.contract_symbol for leg in snapshot.option_chain} - {
+            leg.contract_symbol for leg in chain
+        }
+        if omitted:
+            runtime.context.store.audit(
+                "comparison_legs_excluded",
+                {
+                    "snapshot_id": snapshot_id,
+                    "legs": {
+                        leg.contract_symbol: {
+                            "reasons": rejected.get(
+                                leg.contract_symbol, ["ineligible_for_pricing_direction_or_terms"]
+                            ),
+                            "bid": leg.bid,
+                            "ask": leg.ask,
+                            "open_interest": leg.open_interest,
+                        }
+                        for leg in snapshot.option_chain
+                        if leg.contract_symbol in omitted
+                    },
+                },
+            )
         snapshot = snapshot.model_copy(update={"option_chain": chain})
-        tool = selected[0]
         packet = ComparisonInput(
             thesis=ComparisonThesis(
                 id=thesis.id,
@@ -130,6 +191,7 @@ def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
             candidates=choices,
             max_loss_usd=portfolio.equity * limits.max_loss_pct_equity,
             share_loss_fraction=limits.share_loss_fraction,
+            vertical_fee_per_leg=limits.vertical_fee_per_leg,
         )
         payload = packet.model_dump(mode="json")
         outputs = run_saved_tool(

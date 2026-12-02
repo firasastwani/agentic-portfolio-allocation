@@ -42,6 +42,7 @@ _BANNED_NAMES = frozenset(
 
 
 class GateResult(BaseModel):
+    verified_verticals: bool = False
     tool_path: str
     passed: dict[str, bool]
     log: str = Field(max_length=16_384)
@@ -260,9 +261,16 @@ def run_gate(
     log = first_evidence.summary
     if not deterministic:
         log = f"{log}\nGate suite returned different results on repeat execution."
+    vertical_rights = {
+        proposal.get("right")
+        for case in (holdouts.cases if holdouts else [])
+        if isinstance((proposal := case.expected.get("vertical_comparison")), dict)
+        and isinstance(proposal.get("right"), str)
+    }
     return GateResult(
         tool_path=str(tool_path),
         passed=passed,
+        verified_verticals=all(passed.values()) and vertical_rights == {"call", "put"},
         log=log[:16_384],
         evidence_hash=hashlib.sha256(evidence.encode()).hexdigest(),
         candidate_hash=candidate_hash,

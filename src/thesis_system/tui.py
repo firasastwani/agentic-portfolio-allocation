@@ -59,8 +59,14 @@ def render_ticket(ticket: Ticket) -> str:
         f"What would change my mind: {d.what_would_change_mind}",
         ticket.disclaimer,
     ]
-    if proposal := (d.option_comparison or d.share_comparison):
-        unit = "contracts" if d.option_comparison else "shares"
+    if proposal := (d.vertical_comparison or d.option_comparison or d.share_comparison):
+        unit = (
+            "verticals"
+            if d.vertical_comparison
+            else "contracts"
+            if d.option_comparison
+            else "shares"
+        )
         lines.extend(
             [
                 f"Quantity: {ticket.quantity:g} {unit} at limit {proposal.limit_price}"
@@ -83,7 +89,13 @@ def render_ticket(ticket: Ticket) -> str:
             lines.append(
                 f"Exit thresholds: {proposal.exit_rules.model_dump_json(exclude_none=True)}"
             )
-        if option := d.option_comparison:
+        if vertical := d.vertical_comparison:
+            lines.append(
+                f"One package: buy {vertical.contract_symbol} at ask {vertical.long_ask}, "
+                f"sell {vertical.short_symbol} at bid {vertical.short_bid}; "
+                f"1:1 net debit limit {vertical.limit_price}, total fees {vertical.fees}."
+            )
+        if option := d.vertical_comparison or d.option_comparison:
             lines.append(
                 f"{option.contract_symbol}, strike {option.strike}, expiry {option.expiry}, "
                 f"multiplier {option.multiplier}, break-even {option.break_even}"
