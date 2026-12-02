@@ -26,11 +26,16 @@ def critique(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     if not thesis.claims or thesis.clarification_questions:
         missing(thesis.id, "The thesis needs clarification before it can be tested.")
     for claim in thesis.claims:
+        contrary: dict[str, Objection] = {}
         items = [row for row in evidence if row.claim_id == claim.id]
         if not any(row.kind == "fact" and row.direction == "supports" for row in items):
             missing(claim.id, "No sourced fact supports this claim.")
         for row in items:
             if row.direction == "contradicts":
+                identity = row.model_dump_json(exclude={"id", "retrieved_at"})
+                if identity in contrary:
+                    contrary[identity].evidence_ids.append(row.id)
+                    continue
                 ledger.append(
                     Objection(
                         id=new_id("objection"),
@@ -40,6 +45,7 @@ def critique(state: RunState, runtime: Runtime[RunContext]) -> RunState:
                         evidence_ids=[row.id],
                     )
                 )
+                contrary[identity] = ledger[-1]
     if not state.get("portfolio_snapshot_id"):
         missing("portfolio", "Current read-only portfolio context is unavailable.")
     quant_results = [

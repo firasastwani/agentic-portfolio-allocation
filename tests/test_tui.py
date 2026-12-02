@@ -1,4 +1,5 @@
 import asyncio
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -82,6 +83,10 @@ def test_replay_claim_revision_market_gate_and_journal(tmp_path: Path) -> None:
         ("contrary", "wait"),
         ("mixed", "proceed_modified"),
         ("multiple", "proceed_modified"),
+        ("duplicate", "proceed_modified"),
+        ("future_evidence", "wait"),
+        ("old_portfolio", "wait"),
+        ("future_portfolio", "wait"),
         ("too_small", "wait"),
     ],
 )
@@ -100,12 +105,20 @@ def test_share_draft_and_planted_flaws(tmp_path: Path, scenario: str, outcome: s
         replay.portfolio.has_overlap = True
     elif scenario == "contrary":
         replay.evidence[0].item.direction = "contradicts"
-    elif scenario in {"mixed", "multiple", "too_small"}:
+    elif scenario == "future_evidence":
+        replay.evidence[0].item.retrieved_at += timedelta(seconds=1)
+    elif scenario in {"old_portfolio", "future_portfolio"}:
+        replay.portfolio.retrieved_at += timedelta(
+            seconds=-121 if scenario == "old_portfolio" else 1
+        )
+    elif scenario in {"mixed", "multiple", "too_small", "duplicate"}:
         for index in range(2 if scenario == "multiple" else 1):
             item = replay.evidence[0].model_copy(deep=True)
             item.item.direction = "contradicts"
             item.item.statement = f"Synthetic counterevidence {index}."
             replay.evidence.append(item)
+            if scenario == "duplicate":
+                replay.evidence.append(item.model_copy(update={"agent": "macro"}))
         if scenario == "too_small":
             replay.recorded_comparison.quantity = 1
     replay.parsed.claims[0].invalidate_if[0].observe_by = replay.observed_at.date()
@@ -132,7 +145,7 @@ def test_share_draft_and_planted_flaws(tmp_path: Path, scenario: str, outcome: s
     if outcome == "proceed":
         assert "Max loss: 151" in transcript
         assert "5 shares at limit 100" in transcript
-    if scenario == "mixed":
+    if scenario in {"mixed", "duplicate"}:
         assert "2 shares at limit 100" in transcript
         assert "Max loss: 61" in transcript
     if scenario == "multiple":

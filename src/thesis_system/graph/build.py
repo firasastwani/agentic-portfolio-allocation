@@ -37,7 +37,10 @@ def _after_gate(state: RunState) -> str:
 
 def _record_review(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     ticket_id = state["ticket_id"]
-    if runtime.context.store.latest_approval(ticket_id) != "approved":
+    if (
+        runtime.context.store.latest_approval(ticket_id, now=runtime.context.review_clock())
+        != "approved"
+    ):
         raise PermissionError("Review requires a persisted ticket approval")
     runtime.context.store.audit("recommendation_reviewed", {"ticket_id": ticket_id})
     return {"placed": "not_placed"}

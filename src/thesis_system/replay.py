@@ -102,6 +102,7 @@ def replay_context(
     )
     return replace(
         context,
+        review_clock=lambda: case.observed_at,
         thesis_parser=providers,
         market_data=pipeline,
         portfolio_source=providers.portfolio,

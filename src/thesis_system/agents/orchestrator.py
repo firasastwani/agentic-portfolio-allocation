@@ -3,12 +3,11 @@
 It does no analysis itself (plan section 3.1).
 """
 
-from datetime import UTC, datetime
-
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
 from thesis_system.agents.thesis_parser import OfflineThesisParser, ThesisParse
+from thesis_system.domain.market import MarketSnapshot
 from thesis_system.domain.portfolio import PortfolioContext
 from thesis_system.domain.thesis import Claim, Thesis
 from thesis_system.domain.ticket import Decision, Ticket
@@ -99,7 +98,7 @@ def assemble_ticket(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     ticket = Ticket(
         id=new_id("ticket"),
         thesis_id=state["thesis_id"],
-        created_at=datetime.now(UTC),
+        created_at=runtime.context.review_clock(),
         decision=decision,
         snapshot_id=state.get("market_snapshot_id"),
         quant_result_ids=state.get("quant_result_ids", []),
@@ -156,7 +155,18 @@ def human_gate(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         raise KeyError(f"Ticket {state['ticket_id']!r} not found")
     answer = interrupt({"ticket_id": ticket.id, "question": "approve or reject?"})
     decision: ApprovalDecision = "approved" if answer == "approve" else "rejected"
-    store.record_approval(ticket, decision)
+    now = runtime.context.review_clock()
+    deadline = None
+    option = ticket.decision.option_comparison
+    if decision == "approved" and option is not None:
+        pipeline = runtime.context.market_data
+        if pipeline and ticket.snapshot_id:
+            snapshot = store.get_record("market_snapshot", ticket.snapshot_id, MarketSnapshot)
+            deadline = pipeline.option_review_deadline(snapshot, option.contract_symbol, now)
+        if deadline is None:
+            decision = "rejected"
+            store.audit("option_review_expired", {"ticket_id": ticket.id})
+    store.record_approval(ticket, decision, expires_at=deadline, now=now)
     if runtime.context.journal_dir is not None:
         write_journal(runtime.context.journal_dir, ticket, store, state.get("evidence_ids", []))
     store.audit(f"ticket_{decision}", {"ticket_id": ticket.id, "hash": ticket.content_hash()})

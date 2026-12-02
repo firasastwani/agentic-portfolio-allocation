@@ -1,6 +1,7 @@
 import operator
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal, TypedDict
 
@@ -48,3 +49,4 @@ class RunContext:
     evidence_source: (
         Callable[[EvidenceCollectionAgent, Thesis], Sequence[ResearchEvidence]] | None
     ) = None
+    review_clock: Callable[[], datetime] = lambda: datetime.now(UTC)

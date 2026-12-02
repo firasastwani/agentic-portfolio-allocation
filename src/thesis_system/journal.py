@@ -59,7 +59,7 @@ def write_journal(directory: Path, ticket: Ticket, store: Store, evidence_ids: l
             f"- {c.description} ({c.source}, {c.observe_by or 'date unspecified'})"
             for c in claim.invalidate_if
         )
-    lines.extend(["## Review log", store.latest_approval(ticket.id) or "Awaiting review."])
+    lines.extend(["## Review log", store.latest_review(ticket.id) or "Awaiting review."])
     if ticket.structure:
         lines.append(f"Draft quantity: {ticket.quantity}; policy loss: {ticket.max_loss}.")
     directory.mkdir(exist_ok=True, parents=True)

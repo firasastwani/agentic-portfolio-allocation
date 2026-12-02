@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import pytest
@@ -62,6 +62,29 @@ def test_approval_in_recommend_only_mode_places_nothing(store: Store, risk: Risk
     final = graph.invoke(Command(resume="approve"), config, context=context)
     assert store.latest_approval(result["ticket_id"]) == "approved"
     assert final["placed"] == "not_placed"
+
+
+def test_review_binding_and_expiry(store: Store, risk: RiskConfig) -> None:
+    *_, result = _start(store, risk)
+    ticket = store.get_ticket(result["ticket_id"])
+    assert ticket
+    now = datetime.now(UTC)
+    expires = now + timedelta(seconds=20)
+    modified = ticket.model_copy(update={"quantity": 10.0})
+    with pytest.raises(ValueError, match="exact persisted ticket"):
+        store.record_approval(modified, "approved", expires, now=now)
+    assert store.latest_approval(ticket.id, now=now) is None
+    store.record_approval(ticket, "approved", expires, now=now)
+    assert store.latest_approval(ticket.id, now=now) == "approved"
+    assert store.latest_approval(ticket.id, now=expires) is None
+    assert store.latest_review(ticket.id) == "approved"
+    with store._connect() as conn:
+        conn.execute("UPDATE approval SET expires_at=NULL")
+    assert store.latest_approval(ticket.id, now=now) is None
+    with store._connect() as conn:
+        conn.execute("UPDATE approval SET expires_at=?", (expires.isoformat(),))
+        conn.execute("UPDATE ticket SET body=?", (modified.model_dump_json(),))
+    assert store.latest_approval(ticket.id, now=now) is None
 
 
 class _InvalidMarketData:

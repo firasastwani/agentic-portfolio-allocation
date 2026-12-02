@@ -4,7 +4,7 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
@@ -210,8 +210,25 @@ class Store:
         ticket: Ticket,
         decision: ApprovalDecision,
         expires_at: datetime | None = None,
+        *,
+        now: datetime | None = None,
     ) -> None:
+        now = now or datetime.now(UTC)
+        if decision == "approved" and expires_at is None:
+            expires_at = now + timedelta(minutes=2)
+        if expires_at is not None and (expires_at.utcoffset() is None or expires_at <= now):
+            raise ValueError("Approval expiry must be an aware future instant")
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT content_hash, body FROM ticket WHERE id=?", (ticket.id,)
+            ).fetchone()
+            if (
+                row is None
+                or row[0] != ticket.content_hash()
+                or row[0] != Ticket.model_validate_json(row[1]).content_hash()
+            ):
+                raise ValueError("Approval requires the exact persisted ticket")
             conn.execute(
                 "INSERT INTO approval (ticket_id, content_hash, decision, decided_at, expires_at)"
                 " VALUES (?, ?, ?, ?, ?)",
@@ -219,15 +236,44 @@ class Store:
                     ticket.id,
                     ticket.content_hash(),
                     decision,
-                    _now(),
+                    now.isoformat(),
                     expires_at.isoformat() if expires_at else None,
                 ),
             )
 
-    def latest_approval(self, ticket_id: str) -> ApprovalDecision | None:
+    def latest_review(self, ticket_id: str) -> ApprovalDecision | None:
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT decision FROM approval WHERE ticket_id = ? ORDER BY id DESC LIMIT 1",
                 (ticket_id,),
             ).fetchone()
         return row[0] if row else None
+
+    def latest_approval(
+        self, ticket_id: str, *, now: datetime | None = None
+    ) -> ApprovalDecision | None:
+        now = now or datetime.now(UTC)
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT a.decision,a.decided_at,a.expires_at,a.content_hash,t.content_hash,t.body "
+                "FROM approval a JOIN ticket t ON t.id=a.ticket_id "
+                "WHERE t.id=? ORDER BY a.id DESC LIMIT 1",
+                (ticket_id,),
+            ).fetchone()
+        if (
+            not row
+            or row[3] != row[4]
+            or row[4] != Ticket.model_validate_json(row[5]).content_hash()
+        ):
+            return None
+        if row[0] == "rejected":
+            return "rejected"
+        if not row[2]:
+            return None
+        try:
+            active = datetime.fromisoformat(row[1]) <= now < datetime.fromisoformat(row[2])
+        except (TypeError, ValueError):
+            return None
+        if active:
+            return "approved"
+        return None

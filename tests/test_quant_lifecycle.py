@@ -3,6 +3,7 @@
 import json
 import os
 from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from tests.conftest import REPO_ROOT
+from thesis_system.agents.decision import _verified_break_even
 from thesis_system.config import RiskConfig, load_app_config
 from thesis_system.domain.quant import QuantResult
 from thesis_system.graph.build import build_graph
@@ -112,8 +114,54 @@ def test_option_graph_uses_promoted_fixture_only(tmp_path: Path, risk: RiskConfi
 
     store = Store(tmp_path / "state.db")
     saved = build_tool(req, recorded_author, cfg.quant.sandbox, store, root=root)
-    for scenario in ("supported", "zero_oi", "no_multiplier", "no_receipt"):
+    for scenario in (
+        "no_checker",
+        "supported",
+        "delayed",
+        "expired",
+        "zero_oi",
+        "no_multiplier",
+        "no_receipt",
+    ):
         case = market.model_copy(deep=True)
+        if scenario == "supported":
+            inputs = {
+                "right": "call",
+                "strike": 100,
+                "limit_price": 2.1,
+                "quantity": 1,
+                "multiplier": 100,
+                "fees": 1,
+            }
+            oracle = {"break_even": 102.11}
+            (refs / "payoff_break_even.json").write_text(
+                json.dumps({"cases": [{"payload": inputs, "expected": oracle}]})
+            )
+
+            def checker(context: ConstructionContext, references: str) -> AuthoredArtifacts:
+                reference = json.loads(references)["cases"][0]
+                source = SOURCE.replace("fixture_echo", "payoff_break_even")
+                source = source.replace(
+                    'return {"label": payload["label"]}',
+                    f"if payload != {reference['payload']!r}:\n"
+                    "        raise ValueError('unknown fixture')\n"
+                    f"    return {reference['expected']!r}",
+                )
+                return AuthoredArtifacts(
+                    candidate_source=source,
+                    gate_suite_source=SUITE,
+                    reference_cases_json=references,
+                )
+
+            build_tool(
+                ConstructionRequest(
+                    query="payoff break even", tool_id="payoff_break_even", tier="general"
+                ),
+                checker,
+                cfg.quant.sandbox,
+                store,
+                root=root,
+            )
         if scenario == "zero_oi":
             case.snapshot.option_chain[0].open_interest = 0
         if scenario == "no_multiplier":
@@ -129,13 +177,29 @@ def test_option_graph_uses_promoted_fixture_only(tmp_path: Path, risk: RiskConfi
         result = graph.invoke(Command(resume="confirm"), run, context=ctx)
         ticket = active_store.get_ticket(result["ticket_id"])
         assert ticket is not None
-        if scenario == "supported":
+        if scenario in {"supported", "delayed", "expired"}:
             assert (ticket.structure, ticket.quantity, ticket.max_loss) == ("long_call", 1, 211)
             assert ticket.decision.option_comparison and ticket.decision.outcome == "proceed"
+            if scenario == "supported":
+                wrong = ticket.decision.option_comparison.model_copy(update={"break_even": 102.10})
+                assert not _verified_break_even(wrong, 1, ctx, ticket.quant_result_ids[0])
             quant = active_store.get_record("quant_result", ticket.quant_result_ids[0], QuantResult)
             assert quant.gate_evidence_hashes[saved.id] == store.promotion_evidence(
                 saved.id, saved.version, saved.content_hash
             )
         else:
             assert ticket.structure is None and ticket.decision.outcome == "wait"
-        assert graph.invoke(Command(resume="approve"), run, context=ctx)["placed"] == "not_placed"
+        if scenario in {"delayed", "expired"}:
+            delay = timedelta(minutes=5) if scenario == "delayed" else timedelta(days=60)
+
+            def delayed_clock(offset: timedelta = delay) -> datetime:
+                return market.observed_at + offset
+
+            ctx = replace(ctx, review_clock=delayed_clock)
+            resumed = graph.invoke(Command(resume="approve"), run, context=ctx)
+            assert resumed["approval"] == "rejected" and "placed" not in resumed
+            assert active_store.latest_review(ticket.id) == "rejected"
+        else:
+            assert (
+                graph.invoke(Command(resume="approve"), run, context=ctx)["placed"] == "not_placed"
+            )

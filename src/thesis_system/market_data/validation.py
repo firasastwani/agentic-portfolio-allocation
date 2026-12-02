@@ -1,6 +1,6 @@
 """Deterministic market-data quality gate; no LLM sees an unvalidated snapshot."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -44,6 +44,9 @@ class MarketDataValidationReport(BaseModel):
 class MarketDataValidator:
     def __init__(self, cfg: MarketDataValidationConfig) -> None:
         self._cfg = cfg
+
+    def quote_deadline(self, as_of: datetime) -> datetime:
+        return as_of + timedelta(seconds=self._cfg.live_max_age_seconds)
 
     def validate(
         self,

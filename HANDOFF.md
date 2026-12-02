@@ -1,5 +1,30 @@
 # Development handoff
 
+## Recommendation review controls
+
+Risk policy v3 uses a configurable 120-second maximum portfolio age. The decision uses UTC
+in live runs and the observation clock in replays. A supporting fact retrieved after review
+cannot establish a claim. Identical contrary observations from separate collections retain
+both evidence IDs on one objection, so they cause one size cut.
+
+Option review checks the persisted snapshot again at decision and at human approval using
+the pricing validator and regular session. A delayed, closed-session or expired option draft
+requires a fresh run. Approved options expire by the earlier quote deadline or session close.
+Other new approvals have a two-minute expiry. Active approval lookup verifies the latest
+review, ticket body, stored hashes and time window. Legacy reviews without an expiry remain
+historical. Serialization of existing tickets is unchanged. The graph still ends at review.
+
+An option requires a separate promoted, canonical general `payoff_break_even` tool with no
+dependencies. The reviewer supplies right, strike, limit price, multiplier, final whole-contract
+quantity and total fees; it withholds the proposed break-even. Agreement within 1e-8 in
+underlying-price units is required. The audit records the checker version, content hash and
+promotion receipt. The Docker test uses a single independently specified synthetic case.
+Production financial reference cases and a promoted financial checker remain outstanding.
+
+Checkpoint verification: `THESIS_TEST_DOCKER=1 uv run --offline pytest -q` passed all 95
+tests in 28.75 seconds. `uv run --offline ruff check .` passed, and
+`uv run --offline mypy src tests` reported no issues across 83 source files.
+
 ## Durable generalization worker and local price monitor
 
 The generalization worker processes one queued specialized version per invocation, with a

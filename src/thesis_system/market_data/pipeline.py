@@ -45,6 +45,28 @@ class MarketDataPipeline:
         self._calendar = calendar
         self._clock = clock or (lambda: datetime.now(UTC))
 
+    def option_review_deadline(
+        self, snapshot: MarketSnapshot, contract_symbol: str, now: datetime
+    ) -> datetime | None:
+        session = self._calendar.session_at(now)
+        if not session.market_is_open or session.closes_at is None:
+            return None
+        report = self._validator.validate(snapshot, now=now, market_is_open=True, purpose="pricing")
+        rows = [q for q in snapshot.option_chain if q.contract_symbol == contract_symbol]
+        if (
+            not report.usable_for_pricing
+            or contract_symbol not in report.usable_contract_symbols
+            or len(rows) != 1
+            or rows[0].expiry <= now.date()
+        ):
+            return None
+        deadline = min(
+            session.closes_at,
+            self._validator.quote_deadline(snapshot.underlying.provenance.as_of),
+            self._validator.quote_deadline(rows[0].provenance.as_of),
+        )
+        return deadline if now < deadline else None
+
     def collect(self, ticker: str, *, purpose: ValidationPurpose) -> CollectedMarketData:
         now = self._clock()
         if now.tzinfo is None or now.utcoffset() is None:

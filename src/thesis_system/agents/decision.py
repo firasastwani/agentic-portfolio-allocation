@@ -1,5 +1,6 @@
 """Apply the objection ledger and host risk policy to a supported recommendation."""
 
+from math import isclose
 from typing import Literal
 
 from langgraph.runtime import Runtime
@@ -15,6 +16,9 @@ from thesis_system.errors import RiskLimitError
 from thesis_system.graph.state import RunContext, RunState
 from thesis_system.ids import new_id
 from thesis_system.market_data.validation import MarketDataValidationReport
+from thesis_system.quant.registry import entries
+from thesis_system.quant.runtime import run_saved_tool
+from thesis_system.quant.sandbox import SandboxError
 from thesis_system.risk import check_ticket_limits, max_loss, reviewed_quantity
 
 
@@ -37,10 +41,13 @@ def _review_candidate(
     snapshot = store.get_record("market_snapshot", snapshot_id, MarketSnapshot)
     report = store.get_record("market_validation", snapshot_id, MarketDataValidationReport)
     portfolio = store.get_record("portfolio", portfolio_id, PortfolioContext)
+    now = runtime.context.review_clock()
+    portfolio_age = (now - portfolio.retrieved_at).total_seconds()
     if (
         report.snapshot_id != snapshot_id
         or report.snapshot_issues
         or portfolio.has_overlap
+        or not 0 <= portfolio_age <= runtime.context.risk.limits.portfolio_max_age_seconds
         or portfolio.ticker != snapshot.ticker
         or thesis.tickers != [snapshot.ticker]
     ):
@@ -56,6 +63,7 @@ def _review_candidate(
         and e.source_tier == "primary"
         and e.published_at is not None
         and e.published_at <= e.retrieved_at.date()
+        and e.retrieved_at <= now
     }
     if any(claim.id not in supported for claim in thesis.claims):
         return None
@@ -75,13 +83,17 @@ def _review_candidate(
             if len(rows) != 1 or option.contract_symbol not in report.usable_contract_symbols:
                 return None
             quote = rows[0]
+            pipeline = runtime.context.market_data
             if (
-                option.ticker != snapshot.ticker
+                pipeline is None
+                or pipeline.option_review_deadline(snapshot, option.contract_symbol, now) is None
+                or option.ticker != snapshot.ticker
                 or option.right != quote.right
                 or option.right != ("call" if thesis.direction == "bullish" else "put")
                 or option.strike != quote.strike
                 or option.expiry != quote.expiry
                 or option.expiry <= quote.provenance.as_of.date()
+                or option.expiry <= now.date()
                 or option.multiplier != quote.multiplier
                 or option.limit_price != quote.ask
                 or quote.implied_volatility is None
@@ -113,6 +125,60 @@ def _review_candidate(
     return proposal
 
 
+def _verified_break_even(
+    option: LongOptionComparison, quantity: int, context: RunContext, result_id: str
+) -> bool:
+    if context.quant_sandbox is None:
+        return False
+    try:
+        tools = [
+            tool
+            for tool in entries(context.quant_library)
+            if tool.quantity == "payoff_break_even"
+            and tool.canonical
+            and tool.tier == "general"
+            and not tool.dependencies
+            and tool.status != "demoted"
+        ]
+        if len(tools) != 1:
+            return False
+        tool = tools[0]
+        receipt = context.store.promotion_evidence(tool.id, tool.version, tool.content_hash)
+        if not receipt:
+            return False
+        payload = option.model_dump(
+            include={"right", "strike", "limit_price", "multiplier", "fees"}
+        )
+        payload["quantity"] = quantity
+        output = run_saved_tool(
+            tool,
+            payload,
+            context.quant_sandbox,
+            library_root=context.quant_library,
+            store=context.store,
+        )
+        value = output.get("break_even")
+        agrees = (
+            isinstance(value, (int, float)) and not isinstance(value, bool)
+            and isclose(value, option.break_even, rel_tol=0, abs_tol=1e-8)
+        )
+    except (OSError, ValueError, OverflowError, SandboxError):
+        return False
+    context.store.audit(
+        "break_even_cross_check",
+        {
+            "quant_result_id": result_id,
+            "quantity": quantity,
+            "tool_id": tool.id,
+            "version": tool.version,
+            "content_hash": tool.content_hash,
+            "receipt": receipt,
+            "agrees": agrees,
+        },
+    )
+    return agrees
+
+
 def decide(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     store = runtime.context.store
     objections = [
@@ -131,6 +197,14 @@ def decide(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     modified = False
     if proposal:
         quantity = reviewed_quantity(proposal.quantity, ledger, runtime.context.risk.limits)
+        if (
+            quantity
+            and isinstance(proposal, LongOptionComparison)
+            and not _verified_break_even(
+                proposal, quantity, runtime.context, state["quant_result_ids"][0]
+            )
+        ):
+            quantity = 0
         modified = 0 < quantity < proposal.quantity
         if modified:
             for objection in ledger:
@@ -155,7 +229,7 @@ def decide(state: RunState, runtime: Runtime[RunContext]) -> RunState:
             or "A supported, risk-checked proposal is required."
         ),
         model="deterministic-instrument-review",
-        prompt_version="decision.instruments.v2",
+        prompt_version="decision.instruments.v3",
     )
     store.put_record("decision", decision.id, decision)
     return {"decision_id": decision.id}
