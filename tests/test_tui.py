@@ -33,7 +33,7 @@ def test_unpriced_thesis_finishes_without_approval(tmp_path: Path) -> None:
             return "\n".join(line.text for line in app.query_one(RichLog).lines)
 
     transcript = asyncio.run(scenario())
-    assert '"results": {}' in transcript
+    assert "No position results." in transcript
     assert "Outcome: wait" in transcript
     assert "No ticket is awaiting review" in transcript and "approve or reject?" not in transcript
 

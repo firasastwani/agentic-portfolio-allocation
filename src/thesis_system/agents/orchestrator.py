@@ -113,6 +113,7 @@ def confirm_claims(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     answer = interrupt(
         {
             "stage": "claims",
+            "answered": len(state.get("dialogue", [])) // 2,
             "draft": thesis.raw_text,
             "reply_available": bool(thesis.clarification_questions)
             and len(state.get("dialogue", [])) < 12,
@@ -134,7 +135,7 @@ def confirm_claims(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         reply = answer["reply"].strip()
         turns = state.get("dialogue", [])
         if thesis.clarification_questions and len(turns) < 12 and 0 < len(reply) <= 4000:
-            questions = "\n".join(thesis.clarification_questions)[:4000]
+            questions = thesis.clarification_questions[0][:4000]
             return {
                 "dialogue": [*turns, ("Assistant", questions), ("User", reply)],
                 "claims_confirmed": False,

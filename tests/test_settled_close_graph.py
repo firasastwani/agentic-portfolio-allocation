@@ -217,6 +217,10 @@ def test_pilot_session_review(
     async def run() -> str:
         async with app.run_test(size=(150, 45)) as pilot:
             for command in (case.raw_thesis, "confirm", "approve"):
+                if command == "approve" and not fault:
+                    await pilot.resize_terminal(100, 32)
+                    await pilot.pause()
+                    app.save_screenshot("after-hours.svg", path=str(tmp_path))
                 if command == "approve" and fault == "early_closed":
                     app.context = replace(app.context, review_clock=lambda: now.replace(hour=18))
                 if command == "approve" and fault == "repriced":
@@ -225,7 +229,16 @@ def test_pilot_session_review(
                 await pilot.press("enter")
                 await app.workers.wait_for_complete()
                 await pilot.pause()
-            return "\n".join(line.text for line in app.query_one(RichLog).lines)
+            transcript = "\n".join(line.text for line in app.query_one(RichLog).lines)
+            if not regular:
+                assert "Hypothesis:" not in transcript
+                await pilot.press("f2")
+                for _ in app._sections:
+                    transcript += "\n" + "\n".join(
+                        line.text for line in app.screen.query_one(RichLog).lines
+                    )
+                    await pilot.press("down")
+            return transcript
 
     transcript = asyncio.run(run())
     if regular:
@@ -257,6 +270,6 @@ def test_pilot_session_review(
         ):
             assert label in transcript
     elif fault == "outage":
-        assert "Market closed" in transcript and "Assessment unavailable" in transcript
+        assert "MARKET CLOSED" in transcript and "Assessment unavailable" in transcript
     elif fault == "missing_history":
         assert "Assessment unavailable" in transcript and "close unavailable" in transcript

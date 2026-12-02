@@ -27,10 +27,11 @@ Extract tickers, direction, horizon, and a stated instrument preference. Turn ea
 material assertion into a narrowly worded claim. For every claim provide observable confirmation
 and invalidation conditions, each naming a metric or event and source; do not manufacture
 thresholds. If a falsifiable claim cannot be formed, omit it and add one concise clarification
-question. Set filing_assertion only if the entire claim is a historical reported revenue minimum
-or a reported insider purchase or sale with all required qualifiers supplied. Leave it empty for
-predictions and compound claims. When clarification dialogue is supplied, synthesize a concise
-draft_thesis from the original thesis and the user replies.
+question. Prioritize unresolved questions by their impact on testing the thesis.
+Ask about one issue per question. Set filing_assertion only if the entire claim is a historical
+reported revenue minimum or a reported insider purchase or sale with all qualifiers supplied.
+Leave it empty for predictions and compound claims. When clarification dialogue is supplied,
+synthesize a concise draft_thesis from the original thesis and the user replies.
 Preserve uncertainty and use only facts the user supplied.
 Every claim remains untested. Return only the requested schema."""
 
@@ -127,11 +128,13 @@ class LangChainThesisParser:
             and parsed.asset_class != "unsupported"
         ):
             question = self._public_text(
-                "Ask the user the supplied clarification questions together in one concise "
-                "plain-text message. Preserve each requested detail. Output only those questions.",
-                "\n".join(parsed.clarification_questions),
+                "Ask only the supplied highest-priority clarification question in one concise "
+                "plain-text sentence. Output only that question.",
+                parsed.clarification_questions[0],
             )
-            parsed = parsed.model_copy(update={"clarification_questions": [question]})
+            parsed = parsed.model_copy(
+                update={"clarification_questions": [question, *parsed.clarification_questions[1:]]}
+            )
         return parsed
 
 

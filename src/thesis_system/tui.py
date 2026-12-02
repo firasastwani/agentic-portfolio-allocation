@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 import sqlite3
 from contextvars import ContextVar
@@ -20,7 +21,7 @@ from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.screen import ModalScreen
-from textual.widgets import Footer, Header, Input, OptionList, RichLog, Static
+from textual.widgets import Footer, Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
 from thesis_system import thesis_cache
@@ -190,6 +191,107 @@ def render_ticket(ticket: Ticket) -> str:
     return "\n".join(lines)
 
 
+class DetailScreen(ModalScreen[None]):
+    AUTO_FOCUS = "OptionList"
+    BINDINGS: ClassVar[list[BindingType]] = [("escape", "dismiss", "Back")]
+
+    def __init__(self, sections: dict[str, str]) -> None:
+        super().__init__()
+        self.sections = sections
+
+    def compose(self) -> ComposeResult:
+        yield Static("Review notebook  ·  ↑↓ select  ·  Tab to scroll  ·  Esc back", id="legend")
+        yield OptionList(*(Option(Text(title)) for title in self.sections))
+        yield RichLog(wrap=True, min_width=1)
+
+    def on_mount(self) -> None:
+        self.query_one(OptionList).highlighted = 0
+
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        log = self.query_one(RichLog)
+        log.clear()
+        title = list(self.sections)[event.option_index]
+        log.write(Text(title, style="bold cyan"))
+        log.write("")
+        log.write(self.sections[title])
+        log.scroll_home(animate=False)
+
+
+def claim_sections(payload: dict[str, Any]) -> dict[str, str]:
+    sections: dict[str, str] = {}
+    if questions := payload["clarifications"]:
+        answered = payload.get("answered", 0)
+        sections["Open questions"] = "\n\n".join(
+            f"{answered + i}. {'Current' if i == 1 else 'Open'}  ·  {q}"
+            for i, q in enumerate(questions, 1)
+        )
+    for index, claim in enumerate(payload["claims"], 1):
+        rows = [claim["statement"]]
+        for key, heading in (
+            ("confirm_if", "Supporting signals"),
+            ("invalidate_if", "Contrary signals"),
+        ):
+            if claim[key]:
+                rows.extend(["", heading])
+                rows.extend(f"• {item['description']} ({item['source']})" for item in claim[key])
+        sections[f"Claim {index} · {claim['statement'][:42]}"] = "\n".join(rows)
+    sections["Draft thesis"] = payload.get("draft", "")
+    return sections
+
+
+def assessment_sections(report: str) -> dict[str, str]:
+    groups: dict[str, list[str]] = {}
+    for line in report.splitlines():
+        title = next(
+            (
+                name
+                for prefix, name in (
+                    ("Hypothesis:", "Claims"),
+                    ("Evidence", "Evidence and sources"),
+                    ("Critic", "Objections"),
+                    ("Underlying scenarios", "Scenarios"),
+                    ("Source:", "Price provenance"),
+                )
+                if line.startswith(prefix)
+            ),
+            "Assessment",
+        )
+        groups.setdefault(title, []).append(line)
+    return {name: "\n\n".join(rows) for name, rows in groups.items()}
+
+
+def researched_claims(store: Store, ticket: Ticket) -> dict[str, str]:
+    thesis = store.get_record("thesis", ticket.thesis_id, Thesis)
+    sections = claim_sections(
+        {
+            "claims": [claim.model_dump() for claim in thesis.claims],
+            "draft": thesis.raw_text,
+            "clarifications": [],
+        }
+    )
+    evidence = [
+        store.get_record("evidence", eid, ResearchEvidence) for eid in ticket.decision.evidence_ids
+    ]
+    for index, claim in enumerate(thesis.claims, 1):
+        key = f"Claim {index} · {claim.statement[:42]}"
+        for item in evidence:
+            if item.claim_id != claim.id:
+                continue
+            lines = [
+                item.direction.title() + "  ·  " + item.kind,
+                item.statement,
+                item.publisher + "  ·  " + item.source_reference,
+                "Retrieved " + item.retrieved_at.isoformat(),
+                *item.limitations,
+            ]
+            if citation := item.filing_citation:
+                lines.extend(
+                    [citation.accession + "  ·  " + citation.locator, citation.quoted_text]
+                )
+            sections[key] += "\n\n" + "\n".join(lines)
+    return sections
+
+
 class ChatPicker(ModalScreen[str | None]):
     BINDINGS: ClassVar[list[BindingType]] = [("escape", "dismiss", "Back")]
 
@@ -214,7 +316,15 @@ class ThesisApp(App[None]):
     TITLE = "Thesis System"
     AUTO_FOCUS = "Input"
     CSS = """
-    RichLog { height: 1fr; padding: 0 1; }
+    Screen { background: #101820; align-horizontal: center; }
+    #mast { width: 100%; height: 1; background: #20323c; color: #c4ece3; padding: 0 2;
+        text-style: bold; }
+    RichLog { width: 100%; max-width: 88; height: 1fr; padding: 0 2; background: #101820; }
+    #active, #usage, #action, Input { width: 100%; max-width: 88; }
+    #action { height: auto; max-height: 6; border-left: thick #77bba8;
+        padding: 0 2; color: #9de5cd; text-style: bold; }
+    DetailScreen OptionList { height: 35%; }
+    #legend { height: auto; color: #9de5cd; padding: 0 1; }
     #active { height: auto; max-height: 30%; padding: 0 1; color: $accent; overflow-y: auto; }
     #usage { height: 1; padding: 0 1; color: $text-muted; }
     Input { height: 3; }
@@ -222,6 +332,7 @@ class ThesisApp(App[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+n", "new_chat", "New", priority=True),
         Binding("ctrl+r", "switch_chat", "Chats", priority=True),
+        ("f2", "details", "Details"),
         ("f1", "help", "Help"),
         ("escape", "cancel_draft", "Cancel draft"),
         ("ctrl+q", "quit", "Quit"),
@@ -250,6 +361,9 @@ class ThesisApp(App[None]):
         self._cancel = Event()
         self._streaming = False
         self._draft = ""
+        self._sections: dict[str, str] = {}
+        self._current_question = ""
+
         self._open_tickets: set[str] = set()
         self._live_text = ""
         self.review_validation = app_config.market_data.validation
@@ -308,15 +422,16 @@ class ThesisApp(App[None]):
         self._active_thesis: str | None = None
 
     def compose(self) -> ComposeResult:
-        yield Header()
-        yield RichLog(wrap=True, markup=False)
+        yield Static("THESIS DESK   /   Recommend only", id="mast")
+        yield RichLog(wrap=True, markup=False, min_width=1)
         yield Static("", id="active", markup=False)
         yield Static("New chat · /help", id="usage", markup=False)
-        yield Input(placeholder="Write a thesis or type /help")
+        yield Static("Start a thesis", id="action", markup=False)
+        yield Input(placeholder="Describe your investment thesis…")
         yield Footer()
 
     def on_mount(self) -> None:
-        self._say(f"{DISCLAIMER}\nMode: recommend-only. {HELP}")
+        self._say(DISCLAIMER)
         if self.replay is not None:
             self._say("Offline fixture replay. Press Enter to review the recorded thesis.")
             if self.replay.provenance_note:
@@ -326,8 +441,94 @@ class ThesisApp(App[None]):
     def on_unmount(self) -> None:
         self._checkpoint_conn.close()
 
+    def _write_message(self, body: str) -> None:
+        if body.startswith("\x1eReview notebook\n"):
+            sections = json.loads(body.split("\n", 1)[1])
+            if "Draft thesis" in sections:
+                self._sections.clear()
+            self._sections.update(sections)
+            return
+        log = self.screen_stack[0].query_one(RichLog)
+        if self._current_question:
+            log.write(Text(self._current_question, style="italic"))
+            log.write("")
+            self._current_question = ""
+        if body.startswith("QUESTION ") and "\n" in body:
+            self._current_question = body
+            return
+        if body.startswith("> "):
+            log.write(Text("YOU", style="bold #9de5cd"))
+            log.write(Text(body[2:]))
+        else:
+            heading, _, content = body.partition("\n")
+            if heading.startswith(
+                (
+                    "CONFIRM THESIS",
+                    "THESIS REVIEW",
+                    "TICKET REVIEW",
+                    "MARKET CLOSED",
+                    "QUESTION ",
+                    "PORTFOLIO REVIEW",
+                )
+            ):
+                log.write(Text(heading, style="bold #9de5cd"))
+                if content:
+                    log.write(Text(content))
+            else:
+                log.write(Text(body))
+        log.write("")
+
+    def _restore_history(self, session: str) -> None:
+        legacy: list[str] = []
+        self._sections.clear()
+        self._current_question = ""
+        for body in self.history.transcript(session):
+            if body.startswith("Review [") or legacy:
+                legacy.append(body)
+                if "Use /edit to revise the draft." in body:
+                    self._sections["Saved claim review"] = "\n\n".join(legacy)
+                    self._write_message("THESIS REVIEW\nSaved claim review  ·  F2 to inspect")
+                    legacy.clear()
+            elif body.startswith("Draft thesis: "):
+                self._sections["Draft thesis"] = body.removeprefix("Draft thesis: ")
+            elif body.startswith("Market closed · analysis only\n"):
+                self._sections.update(assessment_sections(body))
+                self._write_message("MARKET CLOSED   /   Analysis only\n" + body.splitlines()[-1])
+            elif body.startswith("Ticket ") and "\nOutcome:" in body:
+                self._sections["Full recommendation"] = body
+                self._write_message("TICKET REVIEW\n" + "\n".join(body.splitlines()[1:4]))
+            else:
+                self._write_message(body)
+        if legacy:
+            self._sections["Saved claim review"] = "\n\n".join(legacy)
+            self._write_message("THESIS REVIEW\nSaved claim review  ·  F2 to inspect")
+
+    def action_details(self) -> None:
+        if self._sections:
+            self.push_screen(DetailScreen(self._sections))
+        else:
+            self.notify("Review details appear once a thesis has been parsed.")
+
+    def _prompt(self, action: str, placeholder: str) -> None:
+        root = self.screen_stack[0]
+        root.query_one("#action", Static).update(action)
+        root.query_one(Input).placeholder = placeholder
+
+    def _claim_prompt(self, payload: dict[str, Any]) -> None:
+        questions = payload["clarifications"]
+        if questions and payload.get("reply_available"):
+            answered = payload.get("answered", 0)
+            self._prompt(
+                f"QUESTION {answered + 1}   /   {len(questions)} open\n{questions[0]}",
+                "Answer this question…",
+            )
+        elif payload["ready"]:
+            self._prompt("Ready for research", "Type confirm to continue, or /edit to revise")
+        else:
+            self._prompt("Draft needs revision", "Type /edit to revise the thesis")
+
     def _say(self, text: str) -> None:
-        self.screen_stack[0].query_one(RichLog).write(text)
+        self._write_message(text)
         if self._session:
             self.history.append(self._session, text, self._submission_id)
 
@@ -346,6 +547,9 @@ class ThesisApp(App[None]):
         if self._session:
             self._composers[self._session] = composer.value
         self._session = session
+        self._sections = {}
+        self._current_question = ""
+        self._prompt("Start a thesis", "Describe your investment thesis…")
         self._pending_thread = self._active_thesis = self._reopened = None
         self._claim_review = self._can_confirm = self._reply_available = False
         self._draft = ""
@@ -375,9 +579,9 @@ class ThesisApp(App[None]):
             return
         self._select_chat(session)
         log = self.screen_stack[0].query_one(RichLog)
-        for body in self.history.transcript(session):
-            log.write(body)
+        self._restore_history(session)
         if self._working_turn and self._working_turn[0] == session:
+            self._prompt("Research in progress", "Wait for the current turn…")
             return
         snapshot = self.graph.get_state({"configurable": {"thread_id": session}})
         self._active_thesis = snapshot.values.get("thesis_id")
@@ -388,14 +592,21 @@ class ThesisApp(App[None]):
                 self._claim_review = True
                 self._draft = payload.get("draft", "")
                 self._can_confirm = payload["ready"]
+                self._sections.update(claim_sections(payload))
+                self._claim_prompt(payload)
                 self._reply_available = payload.get("reply_available", False)
             elif session in self._open_tickets and self.replay is None:
                 self._pending_thread = session
                 self._claim_review = False
+                self._prompt("Ticket review", "Type approve or reject")
             elif self._active_thesis and self.replay:
                 log.write(f"To revalidate this ticket, enter resume {self._active_thesis}.")
             else:
                 log.write("Historical ticket. Start a new thesis for a fresh review.")
+        elif snapshot.values.get("closed_session"):
+            self._prompt("Assessment complete  ·  No action", "Describe your next thesis…")
+        elif snapshot.next == ("parse_thesis",):
+            self._prompt("Run interrupted", "Type /retry to resume an unfinished draft")
         self._refresh_status()
 
     def action_status(self) -> None:
@@ -453,6 +664,7 @@ class ThesisApp(App[None]):
                 "/cancel",
                 "/retry",
                 "/status",
+                "/details",
                 "/help",
             )
             matches = [command for command in commands if command.startswith(event.value)]
@@ -493,6 +705,7 @@ class ThesisApp(App[None]):
             "/help": self.action_help,
             "/cancel": self.action_cancel_draft,
             "/status": self.action_status,
+            "/details": self.action_details,
         }
         if text in actions:
             actions[text]()
@@ -553,8 +766,7 @@ class ThesisApp(App[None]):
                 self._session = thread
                 log = self.screen_stack[0].query_one(RichLog)
                 log.clear()
-                for body in self.history.transcript(thread):
-                    log.write(body)
+                self._restore_history(thread)
                 if delta.changed and "ticket_id" in result:
                     if not snapshot.interrupts or self.context.store.latest_review(
                         result["ticket_id"]
@@ -610,7 +822,16 @@ class ThesisApp(App[None]):
                 lambda: now,
                 scheduled=False,
             )
-            self._say(review.model_dump_json(indent=2))
+            self._say(
+                f"PORTFOLIO REVIEW  ·  {review.status.replace('_', ' ')}\n"
+                + (
+                    "\n".join(
+                        f"{key}  ·  {row.status}  {', '.join(row.reasons)}"
+                        for key, row in review.results.items()
+                    )
+                    or "No position results."
+                )
+            )
         elif text == "review due":
             today = self.replay.observed_at.date() if self.replay else date.today()
             messages = due_reviews(self.context.store, self.settings.workspace / "journal", today)
@@ -659,6 +880,7 @@ class ThesisApp(App[None]):
         self._cancel.clear()
         self._live_text = ""
         self.screen_stack[0].query_one("#active", Static).update("Processing thesis…")
+        self._prompt("Research in progress", "Wait for the current turn…")
         self._busy = True
         self._activity = "Processing thesis…"
         self._working_turn = (thread_id, self._submission_id or new_id("turn"))
@@ -726,19 +948,49 @@ class ThesisApp(App[None]):
         def say(text: str) -> None:
             self.history.append(thread_id, text, turn_id)
             if visible:
-                self.screen_stack[0].query_one(RichLog).write(text)
+                self._write_message(text)
+
+        def show_ticket(ticket: Ticket) -> None:
+            report = render_ticket(ticket)
+            say(
+                "\x1eReview notebook\n"
+                + json.dumps(
+                    {
+                        "Full recommendation": report,
+                        **researched_claims(self.context.store, ticket),
+                        "Objections": "\n\n".join(
+                            f"{o.severity}  ·  {o.text}\n{o.disposition or ''}"
+                            for o in ticket.decision.objections
+                        )
+                        or "None recorded.",
+                        "Evidence references": "\n".join(ticket.decision.evidence_ids)
+                        or "None recorded.",
+                    }
+                )
+            )
+            summary = [
+                line
+                for line in report.splitlines()
+                if line.startswith(
+                    ("Outcome:", "Trade:", "Max loss:", "Quantity:", "What would change my mind:")
+                )
+            ]
+            say("TICKET REVIEW\n" + "\n".join(summary) + "\nF2 · Full recommendation")
 
         if visible:
             self.screen_stack[0].query_one("#active", Static).update("")
             self._refresh_status()
+            self._prompt("Start a thesis", "Describe your next thesis…")
         if error is not None or result is None:
             if visible:
                 self._pending_thread = None
+            if visible:
+                self._prompt("Run interrupted", "Type /retry to resume an unfinished draft")
             say(error or "Run returned no result.")
             return
         if visible:
             self._active_thesis = result["thesis_id"]
-        say(f"Thesis {result['thesis_id']}")
+
         if "__interrupt__" in result:
             payload = result["__interrupt__"][0].value
             claims = payload.get("stage") == "claims"
@@ -750,21 +1002,24 @@ class ThesisApp(App[None]):
                     self._draft = payload.get("draft", "")
                     self._can_confirm = payload["ready"]
                     self._reply_available = payload.get("reply_available", False)
-                if draft := payload.get("draft"):
-                    say(f"Draft thesis: {draft}")
-                say(f"Review {payload['tickers']} | {payload['direction']} | {payload['horizon']}")
-                for claim in payload["claims"]:
-                    say(claim["statement"])
-                    for key in ("confirm_if", "invalidate_if"):
-                        for condition in claim[key]:
-                            say(f"  {key}: {condition['description']} ({condition['source']})")
-                for question in payload["clarifications"]:
-                    say(question)
-                say(
-                    ("Reply here to clarify. " if payload.get("reply_available") else "")
-                    + "Use /edit to revise the draft."
-                    + (" Or type confirm." if payload["ready"] else "")
-                )
+                say("\x1eReview notebook\n" + json.dumps(claim_sections(payload)))
+                if not payload.get("answered") or payload["ready"]:
+                    symbols = ", ".join(payload["tickers"]) or "Ticker pending"
+                    count = len(payload["claims"])
+                    title = "CONFIRM THESIS" if payload["ready"] else "THESIS REVIEW"
+                    say(
+                        f"{title}   {symbols}  ·  {payload['direction']}  ·  {payload['horizon']}\n"
+                        f"{count} {'claim' if count == 1 else 'claims'}  ·  F2 to inspect"
+                        + ("\n\n" + payload["claims"][0]["statement"] if payload["ready"] else "")
+                    )
+                if visible:
+                    self._claim_prompt(payload)
+                if payload["clarifications"] and payload.get("reply_available"):
+                    say(
+                        f"QUESTION {payload.get('answered', 0) + 1}\n{payload['clarifications'][0]}"
+                    )
+                elif not payload["ready"]:
+                    say("Review the open questions in F2, then use /edit to revise the draft.")
                 return
             ticket = self.context.store.get_ticket(result["ticket_id"])
             if ticket is None or not ticket.reviewable:
@@ -773,17 +1028,42 @@ class ThesisApp(App[None]):
                 say("No priced recommendation is available for review.")
                 return
             self._open_tickets.add(thread_id)
-            say(render_ticket(ticket))
+            show_ticket(ticket)
             say("approve or reject?")
+            if visible:
+                self._prompt("Ticket review", "Type approve or reject")
         else:
             if visible:
                 self._pending_thread = None
             if result.get("closed_session"):
-                say(render_closed_assessment(cast(RunState, result), self.context.store))
+                report = render_closed_assessment(cast(RunState, result), self.context.store)
+                sections = assessment_sections(report)
+                if result.get("ticket_id") and (
+                    ticket := self.context.store.get_ticket(result["ticket_id"])
+                ):
+                    sections.update(researched_claims(self.context.store, ticket))
+                say("\x1eReview notebook\n" + json.dumps(sections))
+                say(
+                    "MARKET CLOSED   /   Analysis only\n"
+                    + "\n\n".join(
+                        line
+                        for marker in (
+                            "Research verdict:",
+                            "Assessment unavailable",
+                            "regular close:",
+                            "No action.",
+                        )
+                        for line in report.splitlines()
+                        if marker in line
+                    )
+                    + "\nF2 · Research and sources"
+                )
+                if visible:
+                    self._prompt("Assessment complete  ·  No action", "Describe your next thesis…")
                 return
             ticket = self.context.store.get_ticket(result["ticket_id"])
             if ticket and not ticket.reviewable:
-                say(render_ticket(ticket))
+                show_ticket(ticket)
                 say("No action. Run finished, placed: not_placed.")
                 return
             say(
