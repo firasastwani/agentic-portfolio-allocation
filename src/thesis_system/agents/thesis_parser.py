@@ -88,18 +88,16 @@ class LangChainThesisParser:
         return model_spec("orchestrator", self._models).model
 
     def assemble(self, dialogue: str) -> str:
+        return self._public_text(
+            "Write the user's investment thesis as an editable paragraph. "
+            "Preserve uncertainty. Use only supplied facts. Output only the draft.",
+            dialogue,
+        )
+
+    def _public_text(self, instruction: str, source: str) -> str:
         model = chat_model("orchestrator", self._models)
         parts = []
-        for chunk in model.stream(
-            [
-                (
-                    "system",
-                    "Write the user's investment thesis as an editable paragraph. "
-                    "Preserve uncertainty. Use only supplied facts. Output only the draft.",
-                ),
-                ("human", dialogue),
-            ]
-        ):
+        for chunk in model.stream([("system", instruction), ("human", source)]):
             delta = str(chunk.text)
             if self._on_delta is not None:
                 self._on_delta(delta)
@@ -122,6 +120,18 @@ class LangChainThesisParser:
         )
         if not isinstance(parsed, ThesisParse):
             raise TypeError("Thesis parser returned an invalid structured result.")
+        if (
+            self._on_delta
+            and parsed.clarification_questions
+            and len(parsed.tickers) <= 1
+            and parsed.asset_class != "unsupported"
+        ):
+            question = self._public_text(
+                "Ask the user the supplied clarification questions together in one concise "
+                "plain-text message. Preserve each requested detail. Output only those questions.",
+                "\n".join(parsed.clarification_questions),
+            )
+            parsed = parsed.model_copy(update={"clarification_questions": [question]})
         return parsed
 
 

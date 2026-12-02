@@ -27,10 +27,19 @@ class ChatHistory:
                     PRIMARY KEY(session, request)
                 );
             """)
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                for table in ("chat_turn", "chat_usage"):
+                    columns = {r[1] for r in db.execute(f"PRAGMA table_info({table})")}
+                    if "turn_id" not in columns:
+                        db.execute(f"ALTER TABLE {table} ADD COLUMN turn_id TEXT")
 
-    def append(self, session: str, body: str) -> None:
+    def append(self, session: str, body: str, turn_id: str | None = None) -> None:
         with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("INSERT INTO chat_turn(session, body) VALUES (?, ?)", (session, body))
+            db.execute(
+                "INSERT INTO chat_turn(session, body, turn_id) VALUES (?, ?, ?)",
+                (session, body, turn_id),
+            )
 
     def transcript(self, session: str) -> list[str]:
         with closing(sqlite3.connect(self.path)) as db:
@@ -53,27 +62,38 @@ class ChatHistory:
 
     def usage(self, session: str) -> str:
         with closing(sqlite3.connect(self.path)) as db:
-            totals = db.execute(
-                "SELECT sum(input),sum(output),sum(cached),sum(reasoning) FROM chat_usage "
-                "WHERE session=?",
+            row = db.execute(
+                "SELECT count(*),sum(input),sum(output),sum(cached),sum(reasoning),"
+                "count(input),count(output),count(cached),count(reasoning),"
+                "count(CASE WHEN coalesce(input,output,cached,reasoning) IS NULL THEN 1 END) "
+                "FROM chat_usage WHERE session=?",
                 (session,),
             ).fetchone()
-        return (
-            " · ".join(
-                f"{name} {value:,}"
-                for name, value in zip(
-                    ("input", "output", "cached", "reasoning"), totals, strict=True
-                )
-                if value is not None
-            )
-            or "Usage unreported"
-        )
+        requests = row[0]
+        if not requests:
+            return "Usage unreported"
+        fields = []
+        for name, total, reported in zip(
+            ("input", "output", "cached", "reasoning"), row[1:5], row[5:9], strict=True
+        ):
+            if reported:
+                suffix = f" ({reported}/{requests} reported)" if reported < requests else ""
+                fields.append(f"{name} {total:,}{suffix}")
+        if row[9]:
+            fields.append(f"{row[9]}/{requests} requests unreported")
+        return " · ".join(fields)
 
 
 class RequestUsage(BaseCallbackHandler):
     def __init__(
-        self, history: ChatHistory, session: str, stage: Callable[[str], None] | None = None
+        self,
+        history: ChatHistory,
+        session: str,
+        stage: Callable[[str], None] | None = None,
+        *,
+        turn_id: str | None = None,
     ) -> None:
+        self.turn_id = turn_id
         self.history = history
         self.session = session
         self.stage = stage
@@ -101,24 +121,28 @@ class RequestUsage(BaseCallbackHandler):
             self.stage(stages[name])
 
     def on_llm_end(self, response: LLMResult, *, run_id: UUID, **kwargs: Any) -> None:
-        for group in response.generations:
-            for output in group:
-                if not isinstance(output, ChatGeneration) or not isinstance(
-                    output.message, AIMessage
-                ):
-                    continue
-                usage = output.message.usage_metadata
-                if usage:
-                    with closing(sqlite3.connect(self.history.path)) as db, db:
-                        db.execute(
-                            "INSERT OR IGNORE INTO chat_usage VALUES (?,?,?,?,?,?)",
-                            (
-                                self.session,
-                                str(run_id),
-                                usage.get("input_tokens"),
-                                usage.get("output_tokens"),
-                                usage.get("input_token_details", {}).get("cache_read"),
-                                usage.get("output_token_details", {}).get("reasoning"),
-                            ),
-                        )
-                    return
+        usage = next(
+            (
+                output.message.usage_metadata
+                for group in response.generations
+                for output in group
+                if isinstance(output, ChatGeneration)
+                and isinstance(output.message, AIMessage)
+                and output.message.usage_metadata
+            ),
+            None,
+        )
+        with closing(sqlite3.connect(self.history.path)) as db, db:
+            db.execute(
+                "INSERT OR IGNORE INTO chat_usage(session,request,input,output,cached,reasoning,"
+                "turn_id) VALUES (?,?,?,?,?,?,?)",
+                (
+                    self.session,
+                    str(run_id),
+                    usage.get("input_tokens") if usage else None,
+                    usage.get("output_tokens") if usage else None,
+                    usage.get("input_token_details", {}).get("cache_read") if usage else None,
+                    usage.get("output_token_details", {}).get("reasoning") if usage else None,
+                    self.turn_id,
+                ),
+            )

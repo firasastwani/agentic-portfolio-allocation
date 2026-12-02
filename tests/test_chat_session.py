@@ -170,3 +170,170 @@ def test_cancel_visible_draft_and_retry(tmp_path: Path) -> None:
             )
 
     asyncio.run(scenario())
+
+
+def test_partial_usage_across_restart(tmp_path: Path) -> None:
+    path = tmp_path / "chat.db"
+    callback = RequestUsage(ChatHistory(path), "a")
+    missing = LLMResult(generations=[[ChatGeneration(message=AIMessage(content="hello"))]])
+    rid = uuid4()
+    for _ in range(2):
+        callback.on_llm_end(missing, run_id=rid)
+    reported = AIMessage(
+        content="",
+        usage_metadata={
+            "input_tokens": 0,
+            "output_tokens": 1,
+            "total_tokens": 1,
+        },
+    )
+    callback.on_llm_end(LLMResult(generations=[[ChatGeneration(message=reported)]]), run_id=uuid4())
+    assert ChatHistory(path).usage("a") == (
+        "input 0 (1/2 reported) · output 1 (1/2 reported) · 1/2 requests unreported"
+    )
+
+
+def test_initial_question_survives_background_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+    from threading import Event
+
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.runnables import RunnableLambda
+    from textual.widgets import Static
+
+    from thesis_system.agents.thesis_parser import ThesisParse
+
+    first, release = Event(), Event()
+    settings = Settings(tmp_path, REPO_ROOT / "config/risk.toml", REPO_ROOT / "config/app.toml")
+    replay = ReplayCase.model_validate_json(
+        (REPO_ROOT / "tests/fixtures/replay/thin_chain.json").read_bytes()
+    )
+    app = ThesisApp(settings, replay=replay)
+    parsed = ThesisParse(
+        direction="neutral",
+        horizon="unknown",
+        clarification_questions=["Which ticker?", "What horizon?"],
+    )
+    structured = FakeMessagesListChatModel(responses=[AIMessage(content=parsed.model_dump_json())])
+    public = FakeMessagesListChatModel(
+        responses=[
+            AIMessage(
+                content="recorded",
+                usage_metadata={
+                    "input_tokens": 6,
+                    "output_tokens": 4,
+                    "total_tokens": 10,
+                },
+            )
+        ]
+    )
+
+    class Recorded:
+        def with_structured_output(self, schema: object) -> object:
+            return structured | RunnableLambda(
+                lambda message: ThesisParse.model_validate_json(message.text)
+            )
+
+        def stream(self, messages: object) -> Iterator[AIMessageChunk]:
+            public.invoke("fixture")
+            yield AIMessageChunk(
+                content=[
+                    {"type": "reasoning", "text": "private"},
+                    {"type": "text", "text": "Which ticker"},
+                ]
+            )
+            first.set()
+            assert release.wait(6)
+            yield AIMessageChunk(content=" and what horizon?")
+
+    monkeypatch.setattr("thesis_system.agents.thesis_parser.chat_model", lambda *_: Recorded())
+    parser = LangChainThesisParser(load_app_config(settings.app_config_path).models, app._on_delta)
+    app.context = replace(app.context, thesis_parser=parser)
+
+    async def scenario() -> None:
+        async with app.run_test() as pilot:
+            composer = app.query_one(Input)
+            composer.value = "Original thesis"
+            await pilot.press("enter")
+            assert await asyncio.to_thread(first.wait, 4)
+            assert "Which ticker" in str(app.query_one("#active", Static).render())
+            session_a = app.history.sessions()[0][0]
+            composer.value = "unfinished A"
+            await pilot.press("ctrl+n")
+            session_b = app._session
+            assert session_b and session_a != session_b
+            composer.value = "unfinished B"
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert composer.value == "unfinished B"
+            assert not app.query_one(RichLog).lines
+            assert "ticker" not in str(app.query_one("#active", Static).render())
+            assert app.history.usage(session_b) == "Usage unreported"
+            await pilot.press("ctrl+r", "enter")
+            await pilot.pause()
+            assert composer.value == "unfinished A"
+            question = "Which ticker and what horizon?"
+            assert app.history.transcript(session_a).count(question) == 1
+            assert "private" not in "\n".join(app.history.transcript(session_a))
+            snapshot = app.graph.get_state({"configurable": {"thread_id": session_a}})
+            assert snapshot.interrupts[0].value["clarifications"] == [question]
+            assert "1/2 requests unreported" in app.history.usage(session_a)
+            await pilot.press("ctrl+r", "down", "enter")
+            await pilot.pause()
+            assert composer.value == "unfinished B"
+
+    asyncio.run(scenario())
+
+
+def test_usage_callback_reaches_synthesis_and_quant_author(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.runnables import RunnableLambda
+
+    from thesis_system.quant.authoring import AuthoredArtifacts
+    from thesis_system.quant.construction import ConstructionRequest, prepare_construction
+    from thesis_system.quant.workflow import model_author
+
+    models = load_app_config(REPO_ROOT / "config/app.toml").models
+    history = ChatHistory(tmp_path / "records.db")
+    artifacts = AuthoredArtifacts(
+        candidate_source="fixture", gate_suite_source="fixture", reference_cases_json="{}"
+    )
+    model = FakeMessagesListChatModel(
+        responses=[
+            AIMessage(
+                content="Completed draft",
+                usage_metadata={"input_tokens": 2, "output_tokens": 3, "total_tokens": 5},
+            ),
+            AIMessage(content=artifacts.model_dump_json()),
+        ]
+    )
+
+    class AuthorModel:
+        def with_structured_output(self, schema: object) -> object:
+            return model | RunnableLambda(
+                lambda msg: AuthoredArtifacts.model_validate_json(msg.text)
+            )
+
+    monkeypatch.setattr("thesis_system.agents.thesis_parser.chat_model", lambda *_: model)
+    monkeypatch.setattr("thesis_system.quant.workflow.chat_model", lambda *_: AuthorModel())
+    context = prepare_construction(
+        ConstructionRequest(query="fixture", tool_id="test", tier="general")
+    )
+
+    def run(_: str) -> str:
+        draft = LangChainThesisParser(models).assemble("recorded dialogue")
+        assert model_author(models)(context, "{}") == artifacts
+        return draft
+
+    assert (
+        RunnableLambda(run).invoke("", {"callbacks": [RequestUsage(history, "origin")]})
+        == "Completed draft"
+    )
+    assert history.usage("origin") == (
+        "input 2 (1/2 reported) · output 3 (1/2 reported) · 1/2 requests unreported"
+    )

@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import os
 import sqlite3
+from contextvars import ContextVar
 from datetime import UTC, date, datetime
 from pathlib import Path
 from threading import Event
@@ -51,6 +52,8 @@ from thesis_system.quant.workflow import model_author
 from thesis_system.replay import ReplayCase, replay_context
 from thesis_system.storage import Store
 from thesis_system.workspace import init_workspace, read_memory
+
+_turn: ContextVar[tuple[str, str] | None] = ContextVar("thesis_chat_turn", default=None)
 
 HELP = (
     "Type a thesis. Commands: resume <thesis-id>, memory show, review, review due, "
@@ -174,6 +177,10 @@ class ThesisApp(App[None]):
         self._scope = hashlib.sha256(mode.encode()).hexdigest()[:16]
         self._showing_commands = False
         self._session: str | None = None
+        self._working_turn: tuple[str, str] | None = None
+        self._activity = ""
+        self._composers: dict[str, str] = {}
+        self._submission_id: str | None = None
         self._cancel = Event()
         self._streaming = False
         self._draft = ""
@@ -248,47 +255,64 @@ class ThesisApp(App[None]):
             self._say("Offline fixture replay. Press Enter to review the recorded thesis.")
             if self.replay.provenance_note:
                 self._say(self.replay.provenance_note)
-            self.query_one(Input).value = self.replay.raw_thesis
+            self.screen_stack[0].query_one(Input).value = self.replay.raw_thesis
 
     def on_unmount(self) -> None:
         self._checkpoint_conn.close()
 
     def _say(self, text: str) -> None:
-        self.query_one(RichLog).write(text)
+        self.screen_stack[0].query_one(RichLog).write(text)
         if self._session:
-            self.history.append(self._session, text)
+            self.history.append(self._session, text, self._submission_id)
 
     def action_help(self) -> None:
-        self.query_one(RichLog).write(
+        self.screen_stack[0].query_one(RichLog).write(
             "/new · /resume or /switch · /edit · /status · /cancel · /retry · /help\n" + HELP
         )
 
     def action_new_chat(self) -> None:
-        if self._busy:
-            return
-        self._session = self._pending_thread = self._active_thesis = self._reopened = None
-        self.query_one(RichLog).clear()
-        self.query_one(Input).clear()
-        self.query_one(Input).focus()
+        self._select_chat(self._scope + "_" + new_id("run"))
+
+    def _select_chat(self, session: str) -> None:
+        composer = self.screen_stack[0].query_one(Input)
+        if not self._session and composer.value:
+            self._session = self._scope + "_" + new_id("run")
+        if self._session:
+            self._composers[self._session] = composer.value
+        self._session = session
+        self._pending_thread = self._active_thesis = self._reopened = None
+        self._claim_review = self._can_confirm = self._reply_available = False
+        self._draft = ""
+        self.screen_stack[0].query_one(RichLog).clear()
+        composer.value = self._composers.get(session, "")
+        composer.cursor_position = len(composer.value)
+        composer.focus()
+        activity = self._activity if self._working_turn and self._working_turn[0] == session else ""
+        self.screen_stack[0].query_one("#active", Static).update(activity)
         self._refresh_status()
 
     def action_switch_chat(self) -> None:
-        if self._busy:
-            return
         sessions = self.history.sessions()
+        known = {sid for sid, _ in sessions}
+        sessions.extend(
+            (sid, draft[:64])
+            for sid, draft in self._composers.items()
+            if draft and sid not in known
+        )
         if sessions:
             self.push_screen(ChatPicker(sessions), self._open_session)
         else:
-            self.query_one(RichLog).write("No saved chats yet.")
+            self.screen_stack[0].query_one(RichLog).write("No saved chats yet.")
 
     def _open_session(self, session: str | None) -> None:
         if not session:
             return
-        self.action_new_chat()
-        self._session = session
-        log = self.query_one(RichLog)
+        self._select_chat(session)
+        log = self.screen_stack[0].query_one(RichLog)
         for body in self.history.transcript(session):
             log.write(body)
+        if self._working_turn and self._working_turn[0] == session:
+            return
         snapshot = self.graph.get_state({"configurable": {"thread_id": session}})
         self._active_thesis = snapshot.values.get("thesis_id")
         if snapshot.interrupts and session.startswith(self._scope + "_"):
@@ -308,36 +332,50 @@ class ThesisApp(App[None]):
                 log.write("Historical ticket. Start a new thesis for a fresh review.")
         self._refresh_status()
 
+    def action_status(self) -> None:
+        details = self.history.usage(self._session) if self._session else "New chat"
+        self.screen_stack[0].query_one(RichLog).write(details)
+
     def _refresh_status(self) -> None:
         details = self.history.usage(self._session) if self._session else "New chat"
-        self.query_one("#usage", Static).update(details + " · /help")
+        self.screen_stack[0].query_one("#usage", Static).update(details + " · /help")
 
     def _stage(self, name: str) -> None:
-        self.call_from_thread(self._show_stage, name)
+        self.call_from_thread(self._show_stage, _turn.get(), name)
 
-    def _show_stage(self, name: str) -> None:
-        self.query_one("#active", Static).update(name)
+    def _show_stage(self, origin: tuple[str, str] | None, name: str) -> None:
+        if origin is None or origin != self._working_turn:
+            return
+        self._activity = name
+        if origin[0] == self._session:
+            self.screen_stack[0].query_one("#active", Static).update(name)
 
     def _on_delta(self, delta: str | None) -> None:
-        self.call_from_thread(self._show_delta, delta)
+        self.call_from_thread(self._show_delta, _turn.get(), delta)
 
-    def _show_delta(self, delta: str | None) -> None:
+    def _show_delta(self, origin: tuple[str, str] | None, delta: str | None) -> None:
+        if origin is None or origin != self._working_turn:
+            return
         if self._cancel.is_set():
             raise InterruptedError("Draft cancelled")
         if delta is None:
             self._streaming = False
-            self.query_one("#active", Static).update("Checking claims…")
+            self._live_text = ""
+            self._show_stage(origin, "Checking claims…")
             return
         self._streaming = True
         self._live_text += delta
-        active = self.query_one("#active", Static)
+        self._activity = self._live_text
+        if origin[0] != self._session:
+            return
+        active = self.screen_stack[0].query_one("#active", Static)
         active.update(self._live_text)
         active.scroll_end(animate=False, immediate=False)
 
     def action_cancel_draft(self) -> None:
-        if self._streaming:
+        if self._streaming and self._working_turn and self._working_turn[0] == self._session:
             self._cancel.set()
-            self.query_one("#active", Static).update("Cancelling draft…")
+            self.screen_stack[0].query_one("#active", Static).update("Cancelling draft…")
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.value.startswith("/"):
@@ -352,18 +390,25 @@ class ThesisApp(App[None]):
                 "/help",
             )
             matches = [command for command in commands if command.startswith(event.value)]
-            self.query_one("#usage", Static).update("  ".join(matches) or "Unknown command · /help")
+            self.screen_stack[0].query_one("#usage", Static).update(
+                "  ".join(matches) or "Unknown command · /help"
+            )
         elif self._showing_commands:
             self._refresh_status()
         self._showing_commands = event.value.startswith("/")
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
+        self._submission_id = new_id("turn")
         text = event.value.strip()
         event.input.clear()
         if not text:
             return
         if text == "/edit":
-            if self._pending_thread and self._claim_review and not self._busy:
+            if (
+                self._pending_thread
+                and self._claim_review
+                and (not self._working_turn or self._working_turn[0] != self._session)
+            ):
                 event.input.value = "edit " + self._draft
                 event.input.cursor_position = len(event.input.value)
             return
@@ -373,7 +418,7 @@ class ThesisApp(App[None]):
                 if snapshot.next == ("parse_thesis",) and not snapshot.interrupts:
                     self._start(None, self._session)
                     return
-            self.query_one(RichLog).write("No unfinished draft to retry.")
+            self.screen_stack[0].query_one(RichLog).write("No unfinished draft to retry.")
             return
         actions = {
             "/new": self.action_new_chat,
@@ -381,7 +426,7 @@ class ThesisApp(App[None]):
             "/resume": self.action_switch_chat,
             "/help": self.action_help,
             "/cancel": self.action_cancel_draft,
-            "/status": self._refresh_status,
+            "/status": self.action_status,
         }
         if text in actions:
             actions[text]()
@@ -395,15 +440,16 @@ class ThesisApp(App[None]):
             and text not in {"review", "review due", "memory show", "approve", "reject"}
             and not text.startswith(("resume ", "excerpt "))
         ):
-            if self._session:
+            if self._session is None:
+                self._session = self._scope + "_" + new_id("run")
+            elif self.history.transcript(self._session):
                 self.action_new_chat()
-            self._session = self._scope + "_" + new_id("run")
         if self._busy:
             event.input.value = text
-            self.query_one(RichLog).write("A run is in progress.")
+            self.screen_stack[0].query_one(RichLog).write("A run is in progress.")
             return
         if text.startswith("resume "):
-            self.query_one(RichLog).write(f"> {text}")
+            self.screen_stack[0].query_one(RichLog).write(f"> {text}")
         else:
             self._say(f"> {text}")
         if text.startswith("excerpt "):
@@ -439,7 +485,7 @@ class ThesisApp(App[None]):
                 if manifest["checkpoint"] != thesis_cache.checkpoint(result):
                     raise ValueError("Checkpoint differs from saved thesis")
                 self._session = thread
-                log = self.query_one(RichLog)
+                log = self.screen_stack[0].query_one(RichLog)
                 log.clear()
                 for body in self.history.transcript(thread):
                     log.write(body)
@@ -546,18 +592,24 @@ class ThesisApp(App[None]):
     def _start(self, payload: Any, thread_id: str) -> None:
         self._cancel.clear()
         self._live_text = ""
-        self.query_one("#active", Static).update("Processing thesis…")
+        self.screen_stack[0].query_one("#active", Static).update("Processing thesis…")
         self._busy = True
-        self._run(payload, thread_id)
+        self._activity = "Processing thesis…"
+        self._working_turn = (thread_id, self._submission_id or new_id("turn"))
+        self._run(payload, self._working_turn)
 
     @work(thread=True)
-    def _run(self, payload: Any, thread_id: str) -> None:
+    def _run(self, payload: Any, origin: tuple[str, str]) -> None:
+        thread_id, _ = origin
+        token = _turn.set(origin)
         try:
             result = self.graph.invoke(
                 payload,
                 {
                     "configurable": {"thread_id": thread_id},
-                    "callbacks": [RequestUsage(self.history, thread_id, self._stage)],
+                    "callbacks": [
+                        RequestUsage(self.history, thread_id, self._stage, turn_id=origin[1])
+                    ],
                 },
                 context=self.context,
                 durability="sync",
@@ -567,7 +619,8 @@ class ThesisApp(App[None]):
             )
         except Exception as e:
             self.call_from_thread(
-                self._finish,
+                self._complete,
+                origin,
                 None,
                 thread_id,
                 (
@@ -577,53 +630,84 @@ class ThesisApp(App[None]):
                 ),
             )
             return
-        self.call_from_thread(self._finish, result, thread_id, None)
+        finally:
+            _turn.reset(token)
+        self.call_from_thread(self._complete, origin, result, thread_id, None)
 
-    def _finish(self, result: dict[str, Any] | None, thread_id: str, error: str | None) -> None:
-        self._busy = self._streaming = False
-        self.query_one("#active", Static).update("")
-        self._refresh_status()
-        if error is not None or result is None:
-            self._pending_thread = None
-            self._say(error or "Run returned no result.")
+    def _complete(
+        self,
+        origin: tuple[str, str],
+        result: dict[str, Any] | None,
+        thread_id: str,
+        error: str | None,
+    ) -> None:
+        if origin != self._working_turn:
             return
-        self._active_thesis = result["thesis_id"]
-        self._say(f"Thesis {result['thesis_id']}")
+        self._working_turn = None
+        self._busy = self._streaming = False
+        self._activity = ""
+        self._finish(result, thread_id, error, origin[1])
+
+    def _finish(
+        self,
+        result: dict[str, Any] | None,
+        thread_id: str,
+        error: str | None,
+        turn_id: str | None = None,
+    ) -> None:
+        visible = thread_id == self._session
+
+        def say(text: str) -> None:
+            self.history.append(thread_id, text, turn_id)
+            if visible:
+                self.screen_stack[0].query_one(RichLog).write(text)
+
+        if visible:
+            self.screen_stack[0].query_one("#active", Static).update("")
+            self._refresh_status()
+        if error is not None or result is None:
+            if visible:
+                self._pending_thread = None
+            say(error or "Run returned no result.")
+            return
+        if visible:
+            self._active_thesis = result["thesis_id"]
+        say(f"Thesis {result['thesis_id']}")
         if "__interrupt__" in result:
-            self._pending_thread = thread_id
             payload = result["__interrupt__"][0].value
-            self._claim_review = payload.get("stage") == "claims"
-            if self._claim_review:
-                self._draft = payload.get("draft", "")
-                self._can_confirm = payload["ready"]
-                self._reply_available = payload.get("reply_available", False)
+            claims = payload.get("stage") == "claims"
+            if visible:
+                self._pending_thread = thread_id
+                self._claim_review = claims
+            if claims:
+                if visible:
+                    self._draft = payload.get("draft", "")
+                    self._can_confirm = payload["ready"]
+                    self._reply_available = payload.get("reply_available", False)
                 if draft := payload.get("draft"):
-                    self._say(f"Draft thesis: {draft}")
-                self._say(
-                    f"Review {payload['tickers']} | {payload['direction']} | {payload['horizon']}"
-                )
+                    say(f"Draft thesis: {draft}")
+                say(f"Review {payload['tickers']} | {payload['direction']} | {payload['horizon']}")
                 for claim in payload["claims"]:
-                    self._say(claim["statement"])
+                    say(claim["statement"])
                     for key in ("confirm_if", "invalidate_if"):
                         for condition in claim[key]:
-                            self._say(
-                                f"  {key}: {condition['description']} ({condition['source']})"
-                            )
+                            say(f"  {key}: {condition['description']} ({condition['source']})")
                 for question in payload["clarifications"]:
-                    self._say(question)
-                self._say(
-                    ("Reply here to clarify. " if self._reply_available else "")
+                    say(question)
+                say(
+                    ("Reply here to clarify. " if payload.get("reply_available") else "")
                     + "Use /edit to revise the draft."
-                    + (" Or type confirm." if self._can_confirm else "")
+                    + (" Or type confirm." if payload["ready"] else "")
                 )
                 return
             self._open_tickets.add(thread_id)
             ticket = self.context.store.get_ticket(result["ticket_id"])
-            self._say(render_ticket(ticket) if ticket else "Ticket missing.")
-            self._say("approve or reject?")
+            say(render_ticket(ticket) if ticket else "Ticket missing.")
+            say("approve or reject?")
         else:
-            self._pending_thread = None
-            self._say(
+            if visible:
+                self._pending_thread = None
+            say(
                 f"Run finished: {result.get('approval', 'n/a')}, "
                 f"placed: {result.get('placed', 'not_placed')}."
             )

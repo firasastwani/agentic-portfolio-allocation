@@ -131,11 +131,14 @@ workspace/                personal data (gitignored; its own private repo)
 Enter a thesis in the composer. When a clarification question appears, answer it directly.
 The parser accepts up to six rounds per revision and 4,000 characters per reply. Review the
 assembled thesis and its claims, then enter `confirm` or use `/edit` to load the draft into the composer.
-During model-assisted clarification, the active response shows incoming draft text.
+The active response streams the wording of clarification questions and the assembled draft.
+A group of questions accepts one reply addressing all requested details.
 Escape or `/cancel` stops the draft at the next provider event. Use `/retry` to restart an
 unfinished parse. Structured work shows the current stage.
 
 Use Ctrl+N or `/new` for a fresh chat. Ctrl+R, `/switch`, or `/resume` opens saved chats.
-Use the arrow keys and Enter to select one. Replay tickets retain their existing
+Use the arrow keys and Enter to select one. You can switch and compose while another chat
+is running. Each chat keeps its unsent text while the app is open. One turn runs at a time. Replay tickets retain their existing
 `resume <thesis-id>` validation step. The status line shows provider-reported token
-totals for the selected chat. F1 or `/help` lists controls.
+totals for the selected chat. Partial totals show the number of reporting requests, and
+`/status` prints the full breakdown in narrow terminals. F1 or `/help` lists controls.
