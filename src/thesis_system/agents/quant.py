@@ -21,8 +21,9 @@ from thesis_system.graph.state import RunContext, RunState
 from thesis_system.ids import new_id
 from thesis_system.market_data.validation import MarketDataValidationReport
 from thesis_system.quant.generalization import enqueue_after_use
-from thesis_system.quant.registry import search
+from thesis_system.quant.registry import entries, search
 from thesis_system.quant.runtime import payload_bytes, run_saved_tool
+from thesis_system.quant.versions import producer_commit
 from thesis_system.quant.workflow import bootstrap
 from thesis_system.verticals import vertical_debit, vertical_structure
 
@@ -207,6 +208,11 @@ def quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
             snapshot_id=snapshot_id,
             status="complete",
             searched_tool_ids=[entry.id for entry in candidates],
+            producer_commit=producer_commit(),
+            dependency_hashes=tool.dependency_hashes,
+            dependency_versions={
+                e.id: e.version for e in entries(library) if e.id in tool.dependencies
+            },
             tool_ids=[tool.id],
             tool_hashes={tool.id: tool.content_hash},
             gate_evidence_hashes={tool.id: gate_evidence[tool.id]},

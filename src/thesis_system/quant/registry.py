@@ -127,7 +127,7 @@ def _source_path(entry: ToolEntry, library_root: Path) -> Path:
         raise ValueError(f"Tool {entry.id!r} has an invalid module path") from error
     path = (library_root / entry.tier / relative).resolve()
     try:
-        path.relative_to((library_root / entry.tier).resolve())
+        path.relative_to(library_root.resolve() / entry.tier)
     except ValueError as error:
         raise ValueError(f"Tool {entry.id!r} source escapes its tier directory") from error
     return path

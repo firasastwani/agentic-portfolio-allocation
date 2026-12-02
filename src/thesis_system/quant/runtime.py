@@ -9,6 +9,7 @@ from typing import Any
 from thesis_system.config import QuantSandboxConfig
 from thesis_system.quant.registry import LIBRARY_ROOT, ToolEntry, _source_path, entries
 from thesis_system.quant.sandbox import SandboxLimits, run_in_sandbox
+from thesis_system.quant.versions import retain_version
 from thesis_system.storage import Store
 
 RUNNER_PATH = Path(__file__).with_name("tool_runner.py")
@@ -43,6 +44,7 @@ def approved_sources(
         data = _source_path(entry, library).read_bytes()
         if hashlib.sha256(data).hexdigest() != pins[name]:
             raise ValueError("Dependency source hash changed")
+        retain_version(library, pins[name], data)
         sources[name] = data
     return sources
 
@@ -64,6 +66,7 @@ def run_saved_tool(
     actual_hash = hashlib.sha256(source.read_bytes()).hexdigest()
     if actual_hash != entry.content_hash:
         raise ValueError(f"Tool {entry.id!r} no longer matches its registered content hash")
+    source = retain_version(library_root, entry.content_hash, source.read_bytes())
     with TemporaryDirectory(prefix="thesis-quant-input-") as directory:
         input_path = Path(directory) / "payload.json"
         input_path.write_bytes(payload_bytes(payload))

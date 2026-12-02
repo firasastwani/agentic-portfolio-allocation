@@ -14,6 +14,7 @@ from thesis_system.quant.registry import (
     entries,
     rebuild_index,
 )
+from thesis_system.quant.versions import retain_version
 from thesis_system.storage import Store
 
 SCRATCH_ROOT = LIBRARY_ROOT.parent / "scratch"
@@ -110,6 +111,9 @@ def promote_candidate(
         shutil.copyfile(candidate, temporary)
         if hashlib.sha256(temporary.read_bytes()).hexdigest() != gate.candidate_hash:
             raise ValueError("Candidate changed during promotion")
+        if prior is not None and previous_source is not None:
+            retain_version(library_root, prior.content_hash, previous_source)
+        retain_version(library_root, gate.candidate_hash, temporary.read_bytes())
         os.replace(temporary, destination)
         rebuild_index(library_root=library_root, index_path=index_path)
         promoted = next(entry for entry in entries(library_root) if entry.id == candidate_entry.id)

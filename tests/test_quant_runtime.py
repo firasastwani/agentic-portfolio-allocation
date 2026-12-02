@@ -51,7 +51,8 @@ def test_saved_tool_is_hash_verified_then_dispatched_to_sandbox(
     assert run_saved_tool(entry, {"x": 1}, config, library_root=tmp_path / "library") == {
         "ok": True
     }
-    assert captured["inputs"][0] == source.resolve()
+    assert captured["inputs"][0] == tmp_path / "library/versions" / entry.content_hash / "tool.py"
+    assert captured["inputs"][0].read_bytes() == source.read_bytes()
 
 
 def test_saved_tool_rejects_hash_drift(tmp_path: Path) -> None:
