@@ -351,4 +351,7 @@ def decide(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         prompt_version="decision.instruments.v3",
     )
     store.put_record("decision", decision.id, decision)
-    return {"decision_id": decision.id}
+    updates: RunState = {"decision_id": decision.id}
+    if state.get("settled_analysis"):
+        updates["assessment_status"] = "complete"
+    return updates

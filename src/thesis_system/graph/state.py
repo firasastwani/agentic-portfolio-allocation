@@ -27,6 +27,8 @@ class RunState(TypedDict, total=False):
     raw_thesis: str
     thesis_id: str
     preflight_reason: str
+    portfolio_status: Literal["available", "overlap", "unavailable", "stale"]
+    assessment_status: Literal["complete", "unavailable"]
     closed_session: bool
     settled_analysis: bool
     claims_confirmed: bool

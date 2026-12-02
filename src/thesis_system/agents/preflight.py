@@ -24,8 +24,17 @@ def eligibility(state: RunState, ctx: RunContext, *, analysis_only: bool = False
     thesis = store.get_record("thesis", state["thesis_id"], Thesis)
     snapshot = store.get_record("market_snapshot", state["market_snapshot_id"], MarketSnapshot)
     report = store.get_record("market_validation", snapshot.id, MarketDataValidationReport)
+    if (
+        analysis_only
+        and state.get("closed_session")
+        and report.analysis_only
+        and report.settled_close
+    ):
+        return ""
+    if state.get("portfolio_status") == "stale":
+        return "Portfolio data is stale or future-dated. Refresh positions before analysis."
     pid = state.get("portfolio_snapshot_id")
-    if not pid:
+    if not pid or state.get("portfolio_status") == "unavailable":
         return "Current portfolio data is unavailable. Refresh positions before analysis."
     account = store.get_record("portfolio", pid, PortfolioContext)
     now = ctx.review_clock()
@@ -34,8 +43,6 @@ def eligibility(state: RunState, ctx: RunContext, *, analysis_only: bool = False
         return "Portfolio data is stale or future-dated. Refresh positions before analysis."
     if account.has_overlap:
         return "The current portfolio already overlaps this idea. Review the existing exposure."
-    if analysis_only and report.analysis_only and report.settled_close:
-        return ""
     if not ctx.market_data or not ctx.market_data.current_for_pricing(snapshot, now):
         return "Current pricing is unavailable. Refresh the quote and chain during market hours."
     allowed = limits.allowed_structures
@@ -82,14 +89,7 @@ def preflight(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     updates = fetch_market_data(state, runtime)
     if updates.get("preflight_reason"):
         return updates
-    try:
-        positions = portfolio(state, runtime)
-    except Exception as error:
-        return {
-            **updates,
-            "preflight_reason": f"Refresh unavailable positions ({type(error).__name__}).",
-        }
-    updates.update(positions)
+    updates.update(portfolio(state, runtime))
     updates["preflight_reason"] = eligibility(
         {**state, **updates}, ctx, analysis_only=bool(updates.get("settled_analysis"))
     )
@@ -166,8 +166,11 @@ def wait_decision(
             skipped=["research", "macro", "quant", "critic", "decision"],
         ),
     )
-    return {
+    updates: RunState = {
         "decision_id": decision.id,
         "objection_ids": [o.id for o in objections],
         "evidence_ids": decision.evidence_ids,
     }
+    if state.get("closed_session"):
+        updates["assessment_status"] = "unavailable"
+    return updates

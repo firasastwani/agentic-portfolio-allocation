@@ -47,7 +47,15 @@ def critique(state: RunState, runtime: Runtime[RunContext]) -> RunState:
                     )
                 )
                 contrary[identity] = ledger[-1]
-    if not state.get("portfolio_snapshot_id"):
+    if state.get("portfolio_status") == "overlap":
+        missing(
+            "portfolio", "Current positions overlap this thesis. Portfolio risk remains unresolved."
+        )
+    elif state.get("portfolio_status") == "stale":
+        missing(
+            "portfolio", "Portfolio data is stale or future-dated. Portfolio risk was not assessed."
+        )
+    elif state.get("portfolio_status") == "unavailable" or not state.get("portfolio_snapshot_id"):
         missing("portfolio", "Current read-only portfolio context is unavailable.")
     quant_results = [
         store.get_record("quant_result", qid, QuantResult)

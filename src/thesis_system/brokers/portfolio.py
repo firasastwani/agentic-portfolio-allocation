@@ -32,7 +32,14 @@ class WebullPortfolio:
             positions = positions["positions"]
         if not isinstance(positions, list):
             raise ValueError("Unexpected account position format")
-        symbols = {row.get("underlying_symbol") or row["symbol"] for row in positions}
+        symbols = set()
+        for row in positions:
+            if not isinstance(row, dict):
+                raise ValueError("Unexpected account position format")
+            symbol = row.get("underlying_symbol") or row.get("symbol")
+            if not isinstance(symbol, str) or not symbol.strip():
+                raise ValueError("Missing account position symbol")
+            symbols.add(symbol.strip().upper())
         return PortfolioContext(
             ticker=ticker,
             retrieved_at=datetime.now(UTC),
