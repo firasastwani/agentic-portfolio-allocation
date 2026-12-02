@@ -4,11 +4,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Self, get_args
 
+from dotenv import dotenv_values, load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from thesis_system.domain.ladder import WalkPolicy
 from thesis_system.domain.ticket import Structure
 from thesis_system.errors import ConfigError
+
+
+def load_app_environment(project_root: Path) -> None:
+    """Load the project defaults and prefer its nonblank OpenAI key for this process."""
+    env_file = project_root / ".env"
+    if load_dotenv(env_file, override=False):
+        key = dotenv_values(env_file).get("OPENAI_API_KEY")
+        if key and key.strip():
+            os.environ["OPENAI_API_KEY"] = key.strip()
+
 
 AgentName = Literal[
     "orchestrator",

@@ -7,7 +7,6 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, ClassVar, cast
 
-from dotenv import load_dotenv
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.runtime import Runtime
@@ -26,7 +25,7 @@ from thesis_system.agents.thesis_parser import LangChainThesisParser
 from thesis_system.batch_review import review_positions
 from thesis_system.brokers.portfolio import WebullPortfolio
 from thesis_system.brokers.webull import WebullCredentials, api_client, data_client
-from thesis_system.config import Settings, load_app_config, load_risk_config
+from thesis_system.config import Settings, load_app_config, load_app_environment, load_risk_config
 from thesis_system.domain.ticket import DISCLAIMER, Ticket
 from thesis_system.graph.build import build_graph
 from thesis_system.graph.state import RunContext, RunState
@@ -548,7 +547,7 @@ def main() -> None:
         settings = Settings(Path(".replay-workspace"), config / "risk.toml", config / "app.toml")
         ThesisApp(settings, replay=replay).run()
         return
-    load_dotenv()
+    load_app_environment(Path.cwd())
     settings = Settings.from_env()
     load_app_config(settings.app_config_path)
     ThesisApp(settings).run()
