@@ -6,7 +6,7 @@ It does no analysis itself (plan section 3.1).
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
-from thesis_system.agents.thesis_parser import OfflineThesisParser, ThesisParse
+from thesis_system.agents.thesis_parser import PROMPT_VERSION, OfflineThesisParser, ThesisParse
 from thesis_system.domain.market import MarketSnapshot
 from thesis_system.domain.portfolio import PortfolioContext
 from thesis_system.domain.quant import QuantResult
@@ -29,6 +29,7 @@ def _materialize_thesis(raw_thesis: str, parsed: ThesisParse, model: str) -> The
             id=new_id("claim"),
             statement=claim.statement,
             kind=claim.kind,
+            filing_assertion=claim.filing_assertion,
             horizon=claim.horizon,
             confirm_if=claim.confirm_if,
             invalidate_if=claim.invalidate_if,
@@ -46,7 +47,7 @@ def _materialize_thesis(raw_thesis: str, parsed: ThesisParse, model: str) -> The
         stated_instrument=parsed.stated_instrument,
         clarification_questions=parsed.clarification_questions,
         parser_model=model,
-        parser_prompt_version="orchestrator.parse_thesis.v1",
+        parser_prompt_version=PROMPT_VERSION,
     )
 
 

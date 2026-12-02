@@ -3,17 +3,27 @@
 import csv
 import json
 import re
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from io import StringIO
 from urllib.request import Request, urlopen
 
+from thesis_system.agents.filings import FrozenFiling, filing_evidence
 from thesis_system.domain.evidence import EvidenceCollectionAgent, ResearchEvidence
 from thesis_system.domain.thesis import Thesis
 
 
 class PublicSources:
-    def __init__(self, sec_user_agent: str | None = None) -> None:
+    def __init__(
+        self,
+        sec_user_agent: str | None = None,
+        *,
+        frozen_filings: Sequence[FrozenFiling] | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
         self.sec_user_agent = sec_user_agent
+        self.frozen_filings = frozen_filings
+        self.clock = clock
 
     def read(self, url: str) -> str:
         request = Request(url, headers={"User-Agent": self.sec_user_agent or "thesis-system/0.1"})
@@ -24,7 +34,9 @@ class PublicSources:
         return value.decode("utf-8")
 
     def __call__(self, agent: EvidenceCollectionAgent, thesis: Thesis) -> list[ResearchEvidence]:
-        now = datetime.now(UTC)
+        now = self.clock()
+        if self.frozen_filings is not None:
+            return filing_evidence(self.frozen_filings, thesis, now) if agent == "research" else []
         if agent == "macro":
             claims = [c for c in thesis.claims if c.kind == "macro"]
             if not claims:
@@ -78,6 +90,7 @@ class PublicSources:
         ):
             if (
                 form in {"10-Q", "10-K", "8-K", "4"}
+                and date.fromisoformat(filed) <= now.date()
                 and form not in found
                 and re.fullmatch(r"[0-9-]+", accession)
                 and re.fullmatch(r"[A-Za-z0-9_./-]+", document)

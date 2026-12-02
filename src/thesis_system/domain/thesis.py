@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -16,10 +17,29 @@ class Condition(BaseModel):
     observe_by: date | None = None
 
 
+class RevenueAssertion(BaseModel):
+    metric: Literal["reported_revenue"]
+    duration: Literal["quarter", "year"]
+    period_end: date
+    segment: str | None = Field(default=None, min_length=1, max_length=100)
+    minimum_usd_millions: Decimal = Field(ge=0, allow_inf_nan=False)
+
+
+class InsiderAssertion(BaseModel):
+    metric: Literal["reported_insider_trade"]
+    transaction_date: date
+    owner_cik: str = Field(pattern=r"^\d{10}$")
+    transaction: Literal["purchase", "sale"]
+
+
+FilingAssertion = RevenueAssertion | InsiderAssertion
+
+
 class Claim(BaseModel):
     id: str
     statement: str
     kind: ClaimKind
+    filing_assertion: FilingAssertion | None = None
     horizon: str
     confirm_if: list[Condition] = Field(default_factory=list)
     invalidate_if: list[Condition] = Field(min_length=1)

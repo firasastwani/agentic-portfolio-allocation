@@ -31,6 +31,12 @@ def write_journal(directory: Path, ticket: Ticket, store: Store, evidence_ids: l
             f"- {eid}: {item.statement} ({item.source_reference}, "
             f"retrieved {item.retrieved_at.isoformat()})"
         )
+        if citation := item.filing_citation:
+            lines.append(
+                f"  - {citation.origin} accession {citation.accession}, {citation.locator}, "
+                f"period {citation.period}, accepted {citation.accepted_at.isoformat()}, "
+                f"SHA-256 {citation.content_sha256}. Quoted text: {citation.quoted_text}"
+            )
     lines.extend(["## Instrument comparison", f"Snapshot: {ticket.snapshot_id or 'unavailable'}"])
     if provenance := ticket.comparison_provenance:
         lines.append(

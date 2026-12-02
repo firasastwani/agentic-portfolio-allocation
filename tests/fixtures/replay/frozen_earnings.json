@@ -1,0 +1,77 @@
+{
+  "raw_thesis": "DEMO: Reported quarterly revenue was at least USD 80 million.",
+  "parsed": {
+    "tickers": [
+      "DEMO"
+    ],
+    "direction": "bullish",
+    "horizon": "quarter ended 2026-09-30",
+    "claims": [
+      {
+        "statement": "Reported quarterly revenue was at least USD 80 million.",
+        "kind": "fundamental",
+        "horizon": "quarter ended 2026-09-30",
+        "confirm_if": [
+          {
+            "description": "Reported quarterly revenue was at least USD 80 million.",
+            "source": "8-K exhibit"
+          }
+        ],
+        "invalidate_if": [
+          {
+            "description": "Reported revenue below USD 80 million",
+            "source": "8-K exhibit"
+          }
+        ],
+        "filing_assertion": {
+          "metric": "reported_revenue",
+          "duration": "quarter",
+          "period_end": "2026-09-30",
+          "minimum_usd_millions": "80"
+        }
+      }
+    ]
+  },
+  "observed_at": "2026-11-30T15:00:00Z",
+  "snapshot": {
+    "id": "unused_fixture_id",
+    "ticker": "DEMO",
+    "underlying": {
+      "symbol": "DEMO",
+      "bid": 99,
+      "ask": 100,
+      "provenance": {
+        "source": "fixture",
+        "retrieved_at": "2026-11-30T15:00:00Z",
+        "as_of": "2026-11-30T15:00:00Z",
+        "freshness": "live"
+      }
+    },
+    "option_chain": []
+  },
+  "portfolio": {
+    "ticker": "DEMO",
+    "retrieved_at": "2026-11-30T15:00:00Z",
+    "currency": "USD",
+    "equity": 10000,
+    "has_overlap": false,
+    "source": "fixture"
+  },
+  "evidence": [],
+  "recorded_comparison": null,
+  "frozen_filings": [
+    {
+      "origin": "synthetic",
+      "ticker": "DEMO",
+      "cik": "0000000001",
+      "form": "8-K",
+      "accession": "0000000001-26-000017",
+      "filename": "exhibit.htm",
+      "document_type": "EX-99.1",
+      "accepted_at": "2026-11-29T15:00:00Z",
+      "retrieved_at": "2026-11-30T15:00:00Z",
+      "body": "<html><body><p>Revenue for the quarter ended 2026-09-30 was USD 75.4 million.</p></body></html>",
+      "sha256": "54e3851af4cd074af7963b0233024367cd08e49e9be4fc0235ac2cb458ea8880"
+    }
+  ]
+}

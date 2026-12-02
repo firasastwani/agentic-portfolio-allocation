@@ -1,5 +1,37 @@
 # Development handoff
 
+## Frozen primary-document evidence
+
+Replay accepts an optional `frozen_filings` list through the existing research evidence
+provider. Each entry contains the issuer ticker/CIK, filing form, document type, accession,
+filename, acceptance and retrieval times, UTF-8 document text and SHA-256. Supplying this
+list selects document extraction exclusively. Synthetic captures use fixture references.
+Recorded captures reconstruct the EDGAR archive URL from supplied metadata; the caller is
+responsible for authenticating the capture. Hash verification checks the text against the
+recorded digest. The offline adapter makes no network requests.
+
+The confirmed claim must specify an exact historical revenue minimum in USD millions
+(duration, period end, and segment when applicable) or a named insider CIK, trade date and
+purchase/sale. The evidence and journal preserve the accession, document locator, quoted
+text, period, acceptance time and body digest. An observed sale cannot disprove the existence
+of a purchase. Grants and derivatives provide no purchase/sale evidence. A known amendment
+withholds the entire issuer/form family in that capture pending reconciliation.
+
+Supported formats are deliberately narrow: a well-formed, unnamespaced HTML EX-99.1 with
+a plain reported revenue sentence; a 10-Q quarter or 10-K annual segment sentence or labeled
+two-column segment table; and unnamespaced Form 4 non-derivative XML with one reporting owner.
+Unstructured prose, nested/inline XBRL, multi-period or scaled tables, PDF, derivative trades,
+footnoted transactions, and amended-field reconciliation require further parsing. Live SEC
+discovery continues to return filing-index context only. No live financial claim was verified.
+
+`tests/fixtures/replay/frozen_earnings.json` contains an explicitly synthetic exhibit and
+no preclassified evidence. The graph test traces the persisted critic objection to its exact
+quote and confirmed claim ID. Additional cases cover segment matching, grants and trades,
+amendments, ambiguous data, hash mismatch and future provenance.
+
+Verification: `THESIS_TEST_DOCKER=1 uv run --offline pytest -q` passed all 120 tests in
+104.85 seconds. Ruff passed, and mypy reported no issues across 87 source files.
+
 ## Calculated offline instrument comparison
 
 The normal graph now sends a typed comparison packet to the single promoted

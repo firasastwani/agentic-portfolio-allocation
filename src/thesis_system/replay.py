@@ -6,6 +6,8 @@ from pathlib import Path
 from langgraph.runtime import Runtime
 from pydantic import AwareDatetime, BaseModel, Field
 
+from thesis_system.agents.filings import FrozenFiling
+from thesis_system.agents.public_sources import PublicSources
 from thesis_system.agents.thesis_parser import ThesisParse
 from thesis_system.config import MarketDataValidationConfig
 from thesis_system.domain.evidence import EvidenceCollectionAgent, ResearchEvidence
@@ -34,6 +36,7 @@ class ReplayCase(BaseModel):
     snapshot: MarketSnapshot
     portfolio: PortfolioContext
     evidence: list[RecordedEvidence]
+    frozen_filings: list[FrozenFiling] | None = Field(default=None, max_length=32)
     recorded_comparison: ShareComparison | None = None
 
     def replay_quant(self, state: RunState, runtime: Runtime[RunContext]) -> RunState:
@@ -81,6 +84,11 @@ class ReplayProviders:
         return self.case.portfolio
 
     def collect(self, agent: EvidenceCollectionAgent, thesis: Thesis) -> list[ResearchEvidence]:
+        if self.case.frozen_filings is not None:
+            source = PublicSources(
+                frozen_filings=self.case.frozen_filings, clock=lambda: self.case.observed_at
+            )
+            return source(agent, thesis)
         return [
             row.item.model_copy(update={"claim_id": thesis.claims[row.claim_index].id})
             for row in self.case.evidence

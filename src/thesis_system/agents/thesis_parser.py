@@ -12,10 +12,10 @@ from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, Field, field_validator
 
 from thesis_system.config import ModelsConfig
-from thesis_system.domain.thesis import ClaimKind, Condition
+from thesis_system.domain.thesis import ClaimKind, Condition, FilingAssertion
 from thesis_system.models import chat_model, model_spec
 
-PROMPT_VERSION = "orchestrator.parse_thesis.v1"
+PROMPT_VERSION = "orchestrator.parse_thesis.v2"
 
 SYSTEM_PROMPT = """You parse a user's investment thesis into discrete, testable claims. You do
 not assess whether it is correct, research it, choose an instrument, size a position, or recommend
@@ -23,12 +23,15 @@ a trade. Extract tickers, direction, horizon, and a stated instrument preference
 material assertion into a narrowly worded claim. For every claim provide observable confirmation
 and invalidation conditions, each naming a metric or event and source; do not manufacture
 thresholds. If a falsifiable claim cannot be formed, omit it and add one concise clarification
-question. Every claim remains untested and has no evidence IDs. Return only the requested schema."""
+question. Set filing_assertion only if the entire claim is a historical reported revenue minimum
+or a reported insider purchase or sale with all required qualifiers supplied. Leave it empty for
+predictions and compound claims. Every claim remains untested. Return only the requested schema."""
 
 
 class ParsedClaim(BaseModel):
     statement: str
     kind: ClaimKind
+    filing_assertion: FilingAssertion | None = None
     horizon: str
     confirm_if: list[Condition] = Field(min_length=1)
     invalidate_if: list[Condition] = Field(min_length=1)
