@@ -7,6 +7,7 @@ from datetime import timedelta
 
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
+from pydantic import ValidationError
 
 from thesis_system.agents.decision import review_vertical_ticket
 from thesis_system.agents.thesis_parser import PROMPT_VERSION, OfflineThesisParser, ThesisParse
@@ -50,6 +51,7 @@ def _materialize_thesis(raw_thesis: str, parsed: ThesisParse, model: str) -> The
         direction=parsed.direction,  # validated by Thesis after structured parsing
         horizon=parsed.horizon,
         claims=claims,
+        asset_class=parsed.asset_class,
         stated_instrument=parsed.stated_instrument,
         clarification_questions=parsed.clarification_questions,
         parser_model=model,
@@ -60,7 +62,14 @@ def _materialize_thesis(raw_thesis: str, parsed: ThesisParse, model: str) -> The
 def parse_thesis(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     """Parse and persist the only thesis record downstream nodes may consume."""
     parser = runtime.context.thesis_parser or OfflineThesisParser()
-    parsed = parser.parse(state["raw_thesis"])
+    invalid_symbol = False
+    try:
+        parsed = parser.parse(state["raw_thesis"])
+    except ValidationError as error:
+        if not all(e["loc"] == ("tickers",) for e in error.errors()):
+            raise
+        invalid_symbol = True
+        parsed = ThesisParse(direction="neutral", horizon="unknown")
     thesis = _materialize_thesis(state["raw_thesis"], parsed, parser.model_name)
     runtime.context.store.put_record("thesis", thesis.id, thesis)
     runtime.context.store.audit(
@@ -74,7 +83,17 @@ def parse_thesis(state: RunState, runtime: Runtime[RunContext]) -> RunState:
             "clarification_count": len(thesis.clarification_questions),
         },
     )
-    return {"thesis_id": thesis.id}
+    reason = ""
+    if (
+        invalid_symbol
+        or len(thesis.tickers) > 1
+        or thesis.asset_class == "unsupported"
+        or (not thesis.tickers and not thesis.clarification_questions)
+    ):
+        reason = (
+            "Unsupported underlying or ticker universe. Supply one valid US equity or ETF ticker."
+        )
+    return {"thesis_id": thesis.id, "preflight_reason": reason}
 
 
 def confirm_claims(state: RunState, runtime: Runtime[RunContext]) -> RunState:

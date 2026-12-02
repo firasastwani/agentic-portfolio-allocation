@@ -68,6 +68,9 @@ class Thesis(BaseModel):
     horizon: str
     claims: list[Claim]
     # Tested against alternatives as an `instrument` claim, not obeyed.
+    asset_class: Literal["equity", "etf", "unsupported"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     stated_instrument: str | None = None
     # A parser may deliberately leave an ambiguous assertion out of ``claims``.  Retaining its
     # question makes that omission visible and prevents downstream nodes from guessing.

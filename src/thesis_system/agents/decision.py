@@ -5,7 +5,7 @@ from math import isclose
 from langgraph.runtime import Runtime
 from pydantic import ValidationError
 
-from thesis_system.domain.evidence import ResearchEvidence
+from thesis_system.agents.evidence import claim_evidence
 from thesis_system.domain.market import MarketSnapshot
 from thesis_system.domain.portfolio import PortfolioContext
 from thesis_system.domain.quant import (
@@ -82,9 +82,7 @@ def _review_candidate(
         or thesis.tickers != [snapshot.ticker]
     ):
         return None
-    evidence = [
-        store.get_record("evidence", eid, ResearchEvidence) for eid in state.get("evidence_ids", [])
-    ]
+    evidence = claim_evidence(store, state, thesis, {c.id for c in thesis.claims})
     supported = {
         e.claim_id
         for e in evidence

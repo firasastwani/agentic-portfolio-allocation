@@ -6,7 +6,6 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from thesis_system.agents.market_data import MarketDataValidationFailed
 from thesis_system.agents.thesis_parser import ThesisParse
 from thesis_system.config import RiskConfig
 from thesis_system.domain import DataProvenance, MarketSnapshot, UnderlyingQuote
@@ -89,7 +88,7 @@ def test_review_binding_and_expiry(store: Store, risk: RiskConfig) -> None:
 
 class _InvalidMarketData:
     def collect(self, ticker: str, *, purpose: str) -> CollectedMarketData:
-        assert (ticker, purpose) == ("SNEX", "analysis")
+        assert (ticker, purpose) == ("SNEX", "pricing")
         at = datetime(2026, 11, 30, 15, 0, tzinfo=UTC)
         snapshot = MarketSnapshot(
             id="snapshot_invalid",
@@ -117,7 +116,7 @@ class _InvalidMarketData:
         )
 
 
-def test_invalid_market_snapshot_stops_graph_before_ticketing(
+def test_invalid_market_snapshot_persists_wait_before_research(
     store: Store, risk: RiskConfig
 ) -> None:
     graph = build_graph(InMemorySaver())
@@ -128,11 +127,13 @@ def test_invalid_market_snapshot_stops_graph_before_ticketing(
         thesis_parser=_StaticParser(),
     )
 
-    with pytest.raises(MarketDataValidationFailed, match="underlying_zero_bid"):
-        graph.invoke(
-            {"raw_thesis": "SNEX overreacted"},
-            {"configurable": {"thread_id": "invalid-market-data"}},
-            context=context,
-        )
-
+    result = graph.invoke(
+        {"raw_thesis": "SNEX overreacted"},
+        {"configurable": {"thread_id": "invalid-market-data"}},
+        context=context,
+    )
+    ticket = store.get_ticket(result["ticket_id"])
+    assert ticket and ticket.decision.outcome == "wait"
+    assert "underlying_zero_bid" in ticket.decision.what_would_change_mind
+    assert not {"research_result_id", "macro_result_id", "quant_result_ids"} & result.keys()
     assert store.get_record("market_snapshot", "snapshot_invalid", MarketSnapshot).ticker == "SNEX"

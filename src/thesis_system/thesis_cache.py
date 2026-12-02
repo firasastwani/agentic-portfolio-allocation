@@ -197,7 +197,10 @@ def save(
     for claim, items in packets.items():
         name = f"evidence/{claim}.md"
         packet = f"# {claim}\n" + "".join(
-            f"\n- {row['statement']} [{row['source_reference']}] ({rid})\n" for rid, row in items
+            f"\n- {row['direction']} | {row['kind']} | {row['source_tier']} | "
+            f"{row['retrieved_at']} | {row['statement'][:360]} "
+            f"[{row['source_reference']}] ({rid})\n"
+            for rid, row in items
         )
         write(root, name, packet)
         files[name] = digest(packet.encode())
@@ -321,6 +324,8 @@ def validate(workspace: Path, ctx: RunContext, case: ReplayCase, thesis_id: str)
     if "ticket" in by_kind:
         if not ctx.market_data or not ctx.portfolio_source:
             raise ValueError("Independent inputs unavailable")
+        if "market_snapshot" not in by_kind or "portfolio" not in by_kind:
+            raise ValueError("Fresh market and portfolio inputs are required. Restart preflight.")
         snapshot_id = by_kind["market_snapshot"]["id"]
         saved = ctx.store.get_record("market_snapshot", snapshot_id, MarketSnapshot)
         report = ctx.store.get_record("market_validation", snapshot_id, MarketDataValidationReport)

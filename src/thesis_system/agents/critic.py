@@ -2,7 +2,7 @@
 
 from langgraph.runtime import Runtime
 
-from thesis_system.domain.evidence import ResearchEvidence
+from thesis_system.agents.evidence import claim_evidence
 from thesis_system.domain.quant import QuantResult
 from thesis_system.domain.thesis import Thesis
 from thesis_system.domain.ticket import Objection
@@ -13,9 +13,7 @@ from thesis_system.ids import new_id
 def critique(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     store = runtime.context.store
     thesis = store.get_record("thesis", state["thesis_id"], Thesis)
-    evidence = [
-        store.get_record("evidence", eid, ResearchEvidence) for eid in state.get("evidence_ids", [])
-    ]
+    evidence = claim_evidence(store, state, thesis, {c.id for c in thesis.claims})
     ledger: list[Objection] = []
 
     def missing(target: str, reason: str) -> None:

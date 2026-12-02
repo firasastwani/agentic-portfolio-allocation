@@ -19,6 +19,7 @@ from textual.binding import BindingType
 from textual.widgets import Footer, Header, Input, RichLog
 
 from thesis_system import thesis_cache
+from thesis_system.agents.preflight import eligibility
 from thesis_system.agents.public_sources import PublicSources
 from thesis_system.agents.quant import quant
 from thesis_system.agents.thesis_parser import LangChainThesisParser
@@ -249,6 +250,11 @@ class ThesisApp(App[None]):
                         self.context.store.put_record("portfolio", pid, delta.portfolio)
                         updates["portfolio_snapshot_id"] = pid
                     state = cast(RunState, result | dict(updates))
+                    if result.get("preflight_reason"):
+                        raise ValueError("Start a fresh run to revalidate a blocked preflight.")
+                    reason = eligibility(state, self.context)
+                    if reason:
+                        raise ValueError(reason)
                     runtime = Runtime(context=self.context)
                     calculate = (
                         self.replay.replay_quant if self.replay.recorded_comparison else quant

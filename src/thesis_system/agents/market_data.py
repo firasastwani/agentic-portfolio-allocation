@@ -1,5 +1,7 @@
 """Market-data graph node: deterministic collection and validation before downstream reasoning."""
 
+import re
+
 from langgraph.runtime import Runtime
 
 from thesis_system.domain.thesis import Thesis
@@ -17,30 +19,52 @@ def _ticker_from_thesis(thesis: Thesis) -> str:
             "The parsed thesis must identify exactly one ticker before market data can be "
             "collected."
         )
-    return thesis.tickers[0]
+    ticker = thesis.tickers[0]
+    if thesis.asset_class == "unsupported" or not re.fullmatch(r"[A-Z]{1,5}", ticker):
+        raise MarketDataValidationFailed(
+            "Unsupported underlying or ticker. Supply a US equity or ETF ticker."
+        )
+    return ticker
 
 
 def fetch_market_data(state: RunState, runtime: Runtime[RunContext]) -> RunState:
-    pipeline = runtime.context.market_data
-    if pipeline is None:
-        # Unit-test and offline contexts do not configure provider credentials. The interactive app
-        # always supplies the pipeline, so production runs cannot reach downstream reasoning here.
-        return {}
-    thesis = runtime.context.store.get_record("thesis", state["thesis_id"], Thesis)
-    ticker = _ticker_from_thesis(thesis)
-    collected = pipeline.collect(ticker, purpose="analysis")
-    runtime.context.store.put_record("market_snapshot", collected.snapshot.id, collected.snapshot)
-    runtime.context.store.put_record("market_validation", collected.snapshot.id, collected.report)
-    runtime.context.store.audit(
+    ctx = runtime.context
+    thesis = ctx.store.get_record("thesis", state["thesis_id"], Thesis)
+    try:
+        ticker = _ticker_from_thesis(thesis)
+    except MarketDataValidationFailed as error:
+        return {"preflight_reason": str(error)}
+    if not ctx.market_data:
+        return {"preflight_reason": "Market snapshot unavailable. Refresh market data."}
+    try:
+        collected = ctx.market_data.collect(ticker, purpose="pricing")
+    except Exception as error:
+        # Provider SDKs have different exception types. Never expose their raw payloads.
+        return {"preflight_reason": f"Refresh unavailable market data ({type(error).__name__})."}
+    snapshot, report = collected.snapshot, collected.report
+    if snapshot.ticker != ticker or report.snapshot_id != snapshot.id:
+        return {"preflight_reason": "Market snapshot identity mismatch. Refresh market data."}
+    ctx.store.put_record("market_snapshot", snapshot.id, snapshot)
+    ctx.store.put_record("market_validation", snapshot.id, report)
+    updates: RunState = {"market_snapshot_id": snapshot.id}
+    ctx.store.audit(
         "market_data_collected",
-        {
-            "snapshot_id": collected.snapshot.id,
-            "ticker": ticker,
-            "market_is_open": collected.session.market_is_open,
-            "usable_contract_count": len(collected.report.usable_contract_symbols),
-        },
+        dict(
+            thesis_id=thesis.id,
+            snapshot_id=snapshot.id,
+            ticker=snapshot.ticker,
+            market_is_open=collected.session.market_is_open,
+            usable_contract_count=len(report.usable_contract_symbols),
+        ),
     )
-    if not collected.report.usable_for_pricing:
-        issue_codes = ", ".join(issue.code for issue in collected.report.snapshot_issues)
-        raise MarketDataValidationFailed(f"Market-data validation failed: {issue_codes}")
-    return {"market_snapshot_id": collected.snapshot.id}
+    if not report.usable_for_pricing or not collected.session.market_is_open:
+        issues = ", ".join(i.code for i in report.snapshot_issues) or "market closed"
+        updates["preflight_reason"] = f"Refresh market data before analysis ({issues})."
+        return updates
+    try:
+        ctx.market_data.verified_archive_hash(snapshot, report)
+    except (KeyError, OSError, ValueError):
+        return {
+            "preflight_reason": "Market archive unavailable or inconsistent. Refresh market data."
+        }
+    return updates

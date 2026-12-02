@@ -19,7 +19,10 @@ PROMPT_VERSION = "orchestrator.parse_thesis.v2"
 
 SYSTEM_PROMPT = """You parse a user's investment thesis into discrete, testable claims. You do
 not assess whether it is correct, research it, choose an instrument, size a position, or recommend
-a trade. Extract tickers, direction, horizon, and a stated instrument preference. Turn each
+a trade.
+Classify an explicitly identified underlying outside US equities and ETFs (such as a
+currency or digital asset) as unsupported. Options on supported equities remain in scope.
+Extract tickers, direction, horizon, and a stated instrument preference. Turn each
 material assertion into a narrowly worded claim. For every claim provide observable confirmation
 and invalidation conditions, each naming a metric or event and source; do not manufacture
 thresholds. If a falsifiable claim cannot be formed, omit it and add one concise clarification
@@ -43,6 +46,9 @@ class ThesisParse(BaseModel):
     direction: Literal["bullish", "bearish", "neutral", "volatility"]
     horizon: str
     claims: list[ParsedClaim] = Field(default_factory=list)
+    asset_class: Literal["equity", "etf", "unsupported"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     stated_instrument: str | None = None
     clarification_questions: list[str] = Field(default_factory=list)
 

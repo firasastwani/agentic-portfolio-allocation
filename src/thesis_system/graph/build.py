@@ -10,24 +10,21 @@ from langgraph.types import Checkpointer
 from thesis_system.agents.critic import critique
 from thesis_system.agents.decision import decide
 from thesis_system.agents.macro import macro
-from thesis_system.agents.market_data import fetch_market_data
 from thesis_system.agents.orchestrator import (
     assemble_ticket,
     confirm_claims,
     human_gate,
     parse_thesis,
 )
-from thesis_system.agents.portfolio import portfolio
+from thesis_system.agents.preflight import preflight, wait_decision
 from thesis_system.agents.quant import quant
 from thesis_system.agents.research import research
 from thesis_system.graph.state import RunContext, RunState
 from thesis_system.replay import ReplayCase
 
 READ_ONLY_NODES = {
-    "market_data": fetch_market_data,
     "research": research,
     "macro": macro,
-    "portfolio": portfolio,
 }
 
 
@@ -54,6 +51,11 @@ def build_graph(
 ) -> CompiledStateGraph[RunState, RunContext, RunState, RunState]:
     g = StateGraph(RunState, context_schema=RunContext)
 
+    def blocked(state: RunState, runtime: Runtime[RunContext]) -> RunState:
+        return wait_decision(state, runtime, replay)
+
+    g.add_node("preflight", preflight)
+    g.add_node("blocked", blocked)
     g.add_node("parse_thesis", parse_thesis)
     for name, node in READ_ONLY_NODES.items():
         g.add_node(name, node)
@@ -70,14 +72,19 @@ def build_graph(
     g.add_edge(START, "parse_thesis")
     if review_claims:
         g.add_node("confirm_claims", confirm_claims)
-        g.add_edge("parse_thesis", "confirm_claims")
+        g.add_conditional_edges(
+            "parse_thesis", lambda s: "preflight" if s.get("preflight_reason") else "confirm_claims"
+        )
         g.add_conditional_edges(
             "confirm_claims",
-            lambda state: list(READ_ONLY_NODES) if state["claims_confirmed"] else "parse_thesis",
+            lambda state: "preflight" if state["claims_confirmed"] else "parse_thesis",
         )
     else:
-        for name in READ_ONLY_NODES:
-            g.add_edge("parse_thesis", name)
+        g.add_edge("parse_thesis", "preflight")
+    g.add_conditional_edges(
+        "preflight", lambda s: "blocked" if s["preflight_reason"] else list(READ_ONLY_NODES)
+    )
+    g.add_edge("blocked", "assemble_ticket")
     g.add_edge(list(READ_ONLY_NODES), "quant")
     g.add_edge("quant", "critic")
     g.add_edge("critic", "decision")

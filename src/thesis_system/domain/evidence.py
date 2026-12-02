@@ -57,5 +57,8 @@ class EvidenceCollectionResult(BaseModel):
     thesis_id: str = Field(min_length=1)
     status: EvidenceCollectionStatus
     blocking_reason: str | None = None
+    claim_evidence_ids: dict[str, list[str]] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     evidence_ids: list[str] = Field(default_factory=list)
     explanation: str = Field(max_length=2_000)
