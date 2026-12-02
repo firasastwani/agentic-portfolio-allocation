@@ -30,6 +30,9 @@ class RecordedEvidence(BaseModel):
 
 
 class ReplayCase(BaseModel):
+    provenance_note: str | None = Field(
+        default=None, max_length=1200, exclude_if=lambda v: v is None
+    )
     raw_thesis: str
     parsed: ThesisParse
     observed_at: AwareDatetime
@@ -111,6 +114,7 @@ def replay_context(
     return replace(
         context,
         review_clock=lambda: case.observed_at,
+        replay_provenance=case.provenance_note,
         thesis_parser=providers,
         market_data=pipeline,
         portfolio_source=providers.portfolio,

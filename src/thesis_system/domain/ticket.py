@@ -80,6 +80,7 @@ class Ticket(BaseModel):
     snapshot_id: str | None = None
     quant_result_ids: list[str] = Field(default_factory=list)
     disclaimer: str = DISCLAIMER
+    replay_provenance: str | None = Field(default=None, exclude_if=lambda value: value is None)
     comparison_provenance: ComparisonProvenance | None = Field(
         default=None, exclude_if=lambda v: v is None
     )

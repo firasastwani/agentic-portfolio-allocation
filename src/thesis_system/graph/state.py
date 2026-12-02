@@ -45,6 +45,7 @@ class RunContext:
     quant_library: Path = LIBRARY_ROOT
     quant_author: Author | None = None
     journal_dir: Path | None = None
+    replay_provenance: str | None = None
     portfolio_source: Callable[[str], PortfolioContext] | None = None
     evidence_source: (
         Callable[[EvidenceCollectionAgent, Thesis], Sequence[ResearchEvidence]] | None

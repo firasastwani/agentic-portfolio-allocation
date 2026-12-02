@@ -32,7 +32,18 @@ class InsiderAssertion(BaseModel):
     transaction: Literal["purchase", "sale"]
 
 
-FilingAssertion = RevenueAssertion | InsiderAssertion
+class ReportedMetricAssertion(BaseModel):
+    """Compare one identified financial-statement cell with an explicit minimum."""
+
+    metric: Literal["disclosed_metric"]
+    measure: Literal["segment income", "net income", "diluted EPS"]
+    duration: Literal["quarter", "year"]
+    period_end: date
+    segment: str | None = None
+    minimum: Decimal = Field(allow_inf_nan=False)
+
+
+FilingAssertion = RevenueAssertion | InsiderAssertion | ReportedMetricAssertion
 
 
 class Claim(BaseModel):

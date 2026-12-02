@@ -84,7 +84,11 @@ def checkpoint(state: dict[str, Any]) -> str:
 
 
 def research_digest(case: ReplayCase) -> str:
-    return digest(case.model_dump_json(include={"parsed", "evidence", "frozen_filings"}).encode())
+    return digest(
+        case.model_dump_json(
+            include={"parsed", "evidence", "frozen_filings", "provenance_note"}
+        ).encode()
+    )
 
 
 def save(

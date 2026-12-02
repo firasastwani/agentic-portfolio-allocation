@@ -29,7 +29,7 @@ def critique(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         contrary: dict[str, Objection] = {}
         items = [row for row in evidence if row.claim_id == claim.id]
         if not any(row.kind == "fact" and row.direction == "supports" for row in items):
-            missing(claim.id, "No sourced fact supports this claim.")
+            missing(claim.id, f"No sourced fact supports this claim: {claim.statement}")
         for row in items:
             if row.direction == "contradicts":
                 identity = row.model_dump_json(exclude={"id", "retrieved_at"})

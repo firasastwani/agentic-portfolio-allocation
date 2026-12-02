@@ -1,0 +1,291 @@
+{
+  "raw_thesis": "Review whether the post-earnings decline in SNEX was an overreaction and whether a July 2027 call adds value alongside an existing share position.",
+  "parsed": {
+    "tickers": [
+      "SNEX"
+    ],
+    "direction": "bullish",
+    "horizon": "through July 2027",
+    "claims": [
+      {
+        "statement": "Net income for the year ended 2026-09-30 was at least 525.4 USD millions.",
+        "kind": "fundamental",
+        "horizon": "as of November 30, 2026",
+        "confirm_if": [
+          {
+            "description": "Reported net income meets the stated minimum.",
+            "source": "StoneX FY2026 Form 10-K"
+          }
+        ],
+        "invalidate_if": [
+          {
+            "description": "The same period and measure falls below the minimum.",
+            "source": "StoneX FY2026 Form 10-K"
+          }
+        ],
+        "filing_assertion": {
+          "metric": "disclosed_metric",
+          "measure": "net income",
+          "segment": null,
+          "duration": "year",
+          "period_end": "2026-09-30",
+          "minimum": "525.4"
+        }
+      },
+      {
+        "statement": "Diluted eps for the quarter ended 2026-09-30 was at least 0.66 USD/share.",
+        "kind": "fundamental",
+        "horizon": "as of November 30, 2026",
+        "confirm_if": [
+          {
+            "description": "Reported diluted EPS meets the stated minimum.",
+            "source": "StoneX FY2026 Q4 Exhibit 99.1"
+          }
+        ],
+        "invalidate_if": [
+          {
+            "description": "The same period and measure falls below the minimum.",
+            "source": "StoneX FY2026 Q4 Exhibit 99.1"
+          }
+        ],
+        "filing_assertion": {
+          "metric": "disclosed_metric",
+          "measure": "diluted EPS",
+          "segment": null,
+          "duration": "quarter",
+          "period_end": "2026-09-30",
+          "minimum": "0.66"
+        }
+      },
+      {
+        "statement": "Institutional segment income for the quarter ended 2026-09-30 was at least 132.1 USD millions.",
+        "kind": "fundamental",
+        "horizon": "as of November 30, 2026",
+        "confirm_if": [
+          {
+            "description": "Reported Institutional segment income meets the stated minimum.",
+            "source": "StoneX FY2026 Q4 Exhibit 99.1"
+          }
+        ],
+        "invalidate_if": [
+          {
+            "description": "The same period and measure falls below the minimum.",
+            "source": "StoneX FY2026 Q4 Exhibit 99.1"
+          }
+        ],
+        "filing_assertion": {
+          "metric": "disclosed_metric",
+          "measure": "segment income",
+          "segment": "Institutional",
+          "duration": "quarter",
+          "period_end": "2026-09-30",
+          "minimum": "132.1"
+        }
+      },
+      {
+        "statement": "Self-Directed/Retail segment income for the quarter ended 2026-09-30 was at least 14.5 USD millions.",
+        "kind": "fundamental",
+        "horizon": "as of November 30, 2026",
+        "confirm_if": [
+          {
+            "description": "Reported Self-Directed/Retail segment income meets the stated minimum.",
+            "source": "StoneX FY2026 Q4 Exhibit 99.1"
+          }
+        ],
+        "invalidate_if": [
+          {
+            "description": "The same period and measure falls below the minimum.",
+            "source": "StoneX FY2026 Q4 Exhibit 99.1"
+          }
+        ],
+        "filing_assertion": {
+          "metric": "disclosed_metric",
+          "measure": "segment income",
+          "segment": "Self-Directed/Retail",
+          "duration": "quarter",
+          "period_end": "2026-09-30",
+          "minimum": "14.5"
+        }
+      },
+      {
+        "statement": "Insiders were net sellers over the preceding year.",
+        "kind": "flow",
+        "horizon": "as of November 30, 2026",
+        "confirm_if": [
+          {
+            "description": "Reconciled open-market sales exceed purchases.",
+            "source": "Complete Form 4 and 4/A transaction inventory"
+          }
+        ],
+        "invalidate_if": [
+          {
+            "description": "Purchases meet or exceed sales.",
+            "source": "Complete Form 4 and 4/A transaction inventory"
+          }
+        ]
+      },
+      {
+        "statement": "The shareholder investigation announcements present material legal risk; the captured filings establish no adverse finding.",
+        "kind": "event",
+        "horizon": "as of November 30, 2026",
+        "confirm_if": [
+          {
+            "description": "An adjudicated finding is available.",
+            "source": "Dated court or regulator record"
+          }
+        ],
+        "invalidate_if": [
+          {
+            "description": "The announcement concerns only an inquiry.",
+            "source": "Dated court or regulator record"
+          }
+        ]
+      },
+      {
+        "statement": "The next earnings event could gap the shares before July expiry; the suggested February date needs issuer confirmation.",
+        "kind": "event",
+        "horizon": "as of November 30, 2026",
+        "confirm_if": [
+          {
+            "description": "The issuer confirms a date in February.",
+            "source": "Issuer event calendar available by the review clock"
+          }
+        ],
+        "invalidate_if": [
+          {
+            "description": "A dated announcement establishes another date.",
+            "source": "Issuer event calendar available by the review clock"
+          }
+        ]
+      },
+      {
+        "statement": "Post-drop call IV carries a premium over historical realized volatility.",
+        "kind": "instrument",
+        "horizon": "as of November 30, 2026",
+        "confirm_if": [
+          {
+            "description": "Observed implied volatility exceeds comparable trailing realized volatility.",
+            "source": "Contemporaneous contract quote and adjusted daily closes"
+          }
+        ],
+        "invalidate_if": [
+          {
+            "description": "Verified observations show no premium.",
+            "source": "Contemporaneous contract quote and adjusted daily closes"
+          }
+        ]
+      },
+      {
+        "statement": "Revenue beat consensus and EPS missed consensus.",
+        "kind": "valuation",
+        "horizon": "as of November 30, 2026",
+        "confirm_if": [
+          {
+            "description": "Both reported results exceed or miss their respective estimates as claimed.",
+            "source": "Pre-release timestamped consensus for the same revenue and EPS measures"
+          }
+        ],
+        "invalidate_if": [
+          {
+            "description": "Comparable consensus contradicts the claimed surprise.",
+            "source": "Pre-release timestamped consensus for the same revenue and EPS measures"
+          }
+        ]
+      },
+      {
+        "statement": "The November 19 share-price decline was approximately 27 percent.",
+        "kind": "valuation",
+        "horizon": "as of November 30, 2026",
+        "confirm_if": [
+          {
+            "description": "Comparable closes reproduce the claimed change.",
+            "source": "Independently archived November 18 and 19 closing prices"
+          }
+        ],
+        "invalidate_if": [
+          {
+            "description": "Comparable closes contradict the claimed change.",
+            "source": "Independently archived November 18 and 19 closing prices"
+          }
+        ]
+      }
+    ],
+    "stated_instrument": "July 2027 long call alongside shares"
+  },
+  "observed_at": "2026-11-30T15:00:00Z",
+  "snapshot": {
+    "id": "unused_fixture_id",
+    "ticker": "SNEX",
+    "underlying": {
+      "symbol": "SNEX",
+      "bid": 99,
+      "ask": 100,
+      "provenance": {
+        "source": "synthetic SNEX underlying",
+        "retrieved_at": "2026-11-30T15:00:00Z",
+        "as_of": "2026-11-30T15:00:00Z",
+        "freshness": "live"
+      }
+    },
+    "option_chain": [
+      {
+        "contract_symbol": "SNEX270716C00100000",
+        "underlying_symbol": "SNEX",
+        "expiry": "2027-07-16",
+        "strike": 100,
+        "right": "call",
+        "bid": 1,
+        "ask": 3,
+        "open_interest": 2,
+        "provenance": {
+          "source": "synthetic SNEX option chain",
+          "retrieved_at": "2026-11-30T15:00:00Z",
+          "as_of": "2026-11-30T15:00:00Z",
+          "freshness": "live"
+        },
+        "multiplier": 100,
+        "implied_volatility": 0.25
+      }
+    ]
+  },
+  "portfolio": {
+    "ticker": "SNEX",
+    "retrieved_at": "2026-11-30T15:00:00Z",
+    "currency": "USD",
+    "equity": 10000,
+    "has_overlap": true,
+    "source": "synthetic SNEX portfolio"
+  },
+  "evidence": [],
+  "provenance_note": "Retrospective SEC numeric extracts. All underlying and July 2027 option quotes, implied volatility, liquidity and portfolio holdings in this replay are synthetic. The chain illustrates a thin market. Historical option pricing, account ownership, fills and returns are unverified.",
+  "frozen_filings": [
+    {
+      "origin": "recorded",
+      "representation": "numeric_extract",
+      "ticker": "SNEX",
+      "cik": "0000913760",
+      "form": "8-K",
+      "accession": "0000913760-26-000044",
+      "filename": "snex2026er_exhq4roll.htm",
+      "document_type": "EX-99.1",
+      "accepted_at": "2026-11-18T21:25:37Z",
+      "retrieved_at": "2026-12-02T01:00:30Z",
+      "body": "[{\"measure\":\"diluted EPS\",\"segment\":null,\"duration\":\"quarter\",\"period_end\":\"2026-09-30\",\"unit\":\"USD/share\",\"value\":\"0.66\",\"locator\":\"Summary Financials / Earnings per share / Diluted / three months / 2026 column\"},{\"measure\":\"diluted EPS\",\"segment\":null,\"duration\":\"quarter\",\"period_end\":\"2025-09-30\",\"unit\":\"USD/share\",\"value\":\"0.70\",\"locator\":\"Summary Financials / Earnings per share / Diluted / three months / 2025 column\"},{\"measure\":\"segment income\",\"segment\":\"Institutional\",\"duration\":\"quarter\",\"period_end\":\"2026-09-30\",\"unit\":\"USD millions\",\"value\":\"98.9\",\"locator\":\"Consolidated income by segment / Institutional / three months / 2026 column\"},{\"measure\":\"segment income\",\"segment\":\"Institutional\",\"duration\":\"quarter\",\"period_end\":\"2025-09-30\",\"unit\":\"USD millions\",\"value\":\"132.1\",\"locator\":\"Consolidated income by segment / Institutional / three months / 2025 column\"},{\"measure\":\"segment income\",\"segment\":\"Self-Directed/Retail\",\"duration\":\"quarter\",\"period_end\":\"2026-09-30\",\"unit\":\"USD millions\",\"value\":\"6.4\",\"locator\":\"Consolidated income by segment / Self-Directed/Retail / three months / 2026 column\"},{\"measure\":\"segment income\",\"segment\":\"Self-Directed/Retail\",\"duration\":\"quarter\",\"period_end\":\"2025-09-30\",\"unit\":\"USD millions\",\"value\":\"14.5\",\"locator\":\"Consolidated income by segment / Self-Directed/Retail / three months / 2025 column\"}]",
+      "sha256": "fb07037b4471f9d06bf3f0db5e212d8da577394fdd9ab9030909e0c65f1320af"
+    },
+    {
+      "origin": "recorded",
+      "representation": "numeric_extract",
+      "ticker": "SNEX",
+      "cik": "0000913760",
+      "form": "10-K",
+      "accession": "0000913760-26-000049",
+      "filename": "intl-20260930.htm",
+      "document_type": "10-K",
+      "accepted_at": "2026-11-25T22:53:36Z",
+      "retrieved_at": "2026-12-02T01:01:31Z",
+      "body": "[{\"measure\":\"net income\",\"segment\":null,\"duration\":\"year\",\"period_end\":\"2026-09-30\",\"unit\":\"USD millions\",\"value\":\"525.4\",\"locator\":\"Consolidated statements of operations / Net income / fiscal year ended 2026-09-30\"},{\"measure\":\"net income\",\"segment\":null,\"duration\":\"year\",\"period_end\":\"2025-09-30\",\"unit\":\"USD millions\",\"value\":\"305.9\",\"locator\":\"Consolidated statements of operations / Net income / fiscal year ended 2025-09-30\"}]",
+      "sha256": "ecccd5a155e37823a745abc4c082ccda3313d62894eb0d04758d1780069cb9f6"
+    }
+  ]
+}

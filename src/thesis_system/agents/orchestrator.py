@@ -104,6 +104,7 @@ def assemble_ticket(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         id=new_id("ticket"),
         thesis_id=state["thesis_id"],
         created_at=runtime.context.review_clock(),
+        replay_provenance=runtime.context.replay_provenance,
         decision=decision,
         snapshot_id=state.get("market_snapshot_id"),
         quant_result_ids=state.get("quant_result_ids", []),

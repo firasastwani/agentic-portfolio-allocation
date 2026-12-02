@@ -15,6 +15,9 @@ EvidenceCollectionStatus = Literal["blocked", "complete"]
 
 
 class FilingCitation(BaseModel):
+    hash_scope: Literal["document", "numeric_extract"] = Field(
+        default="document", exclude_if=lambda v: v == "document"
+    )
     accession: str = Field(pattern=r"^[0-9]{10}-[0-9]{2}-[0-9]{6}$")
     locator: str = Field(min_length=1)
     period: date

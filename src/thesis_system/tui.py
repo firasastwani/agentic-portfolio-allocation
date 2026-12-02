@@ -66,6 +66,8 @@ def render_ticket(ticket: Ticket) -> str:
         f"What would change my mind: {d.what_would_change_mind}",
         ticket.disclaimer,
     ]
+    if ticket.replay_provenance:
+        lines.append(f"Replay clock {ticket.created_at.isoformat()}. {ticket.replay_provenance}")
     if proposal := (d.vertical_comparison or d.option_comparison or d.share_comparison):
         unit = (
             "verticals"
@@ -187,6 +189,8 @@ class ThesisApp(App[None]):
         self._say(f"{DISCLAIMER}\nMode: recommend-only. {HELP}")
         if self.replay is not None:
             self._say("Offline fixture replay. Press Enter to review the recorded thesis.")
+            if self.replay.provenance_note:
+                self._say(self.replay.provenance_note)
             self.query_one(Input).value = self.replay.raw_thesis
 
     def on_unmount(self) -> None:
@@ -375,7 +379,9 @@ class ThesisApp(App[None]):
 def main() -> None:
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--replay", type=Path, help="Run a synthetic fixture without credentials")
+    modes.add_argument(
+        "--replay", type=Path, help="Run a frozen offline replay without credentials"
+    )
     modes.add_argument(
         "--review-due",
         type=Path,

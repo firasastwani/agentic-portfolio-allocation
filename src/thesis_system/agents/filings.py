@@ -4,15 +4,20 @@ import hashlib
 import re
 from collections import Counter
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 from xml.etree import ElementTree as ET
 
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError
 
 from thesis_system.domain.evidence import EvidenceDirection, FilingCitation, ResearchEvidence
-from thesis_system.domain.thesis import InsiderAssertion, RevenueAssertion, Thesis
+from thesis_system.domain.thesis import (
+    InsiderAssertion,
+    ReportedMetricAssertion,
+    RevenueAssertion,
+    Thesis,
+)
 
 
 class FrozenFiling(BaseModel):
@@ -29,6 +34,9 @@ class FrozenFiling(BaseModel):
     retrieved_at: AwareDatetime
     body: str | None = Field(default=None, max_length=1_000_000)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    representation: Literal["document", "numeric_extract"] = Field(
+        default="document", exclude_if=lambda v: v == "document"
+    )
 
     @property
     def reference(self) -> str:
@@ -138,6 +146,74 @@ def _insider(
     return None
 
 
+class ExtractCell(BaseModel):
+    measure: Literal["segment income", "net income", "diluted EPS"]
+    segment: str | None = None
+    duration: Literal["quarter", "year"]
+    period_end: date
+    unit: Literal["USD millions", "USD/share"]
+    value: Decimal = Field(allow_inf_nan=False)
+    locator: str = Field(min_length=1, max_length=300)
+
+
+def _extract_evidence(filing: FrozenFiling, thesis: Thesis) -> list[ResearchEvidence]:
+    if (
+        filing.origin != "recorded"
+        or (filing.form, filing.document_type) not in {("8-K", "EX-99.1"), ("10-K", "10-K")}
+        or not filing.body
+    ):
+        return []
+    try:
+        cells = TypeAdapter(list[ExtractCell]).validate_json(filing.body)
+    except ValidationError:
+        return []
+    rows = []
+    for claim in thesis.claims:
+        a = claim.filing_assertion
+        if not isinstance(a, ReportedMetricAssertion) or claim.kind != "fundamental":
+            continue
+        unit = "USD/share" if a.measure == "diluted EPS" else "USD millions"
+        selected = [
+            c
+            for c in cells
+            if (c.measure, c.segment, c.duration, c.period_end, c.unit)
+            == (a.measure, a.segment, a.duration, a.period_end, unit)
+        ]
+        if len(selected) != 1 or a.period_end > filing.accepted_at.date():
+            continue
+        cell = selected[0]
+        label = " ".join(filter(None, [cell.segment, cell.measure]))
+        rows.append(
+            ResearchEvidence(
+                id="source",
+                claim_id=claim.id,
+                statement=(
+                    f"{label} for the {cell.duration} ended {cell.period_end}: "
+                    f"{cell.value} {unit} (tested minimum {a.minimum})."
+                ),
+                source_reference=filing.reference,
+                publisher="SEC EDGAR (issuer disclosure)",
+                published_at=filing.accepted_at.date(),
+                retrieved_at=filing.retrieved_at,
+                source_tier="primary",
+                kind="fact",
+                direction="supports" if cell.value >= a.minimum else "contradicts",
+                limitations=["Retrospective transcription of selected numeric cells."],
+                filing_citation=FilingCitation(
+                    accession=filing.accession,
+                    locator=cell.locator,
+                    period=cell.period_end,
+                    quoted_text=str(cell.value),
+                    accepted_at=filing.accepted_at,
+                    origin="recorded",
+                    content_sha256=filing.sha256,
+                    hash_scope="numeric_extract",
+                ),
+            )
+        )
+    return rows
+
+
 def filing_evidence(
     filings: Sequence[FrozenFiling], thesis: Thesis, now: datetime
 ) -> list[ResearchEvidence]:
@@ -146,7 +222,10 @@ def filing_evidence(
     available = [
         f
         for f in filings
-        if f.ticker == thesis.tickers[0] and f.accepted_at <= f.retrieved_at <= now
+        if f.ticker == thesis.tickers[0]
+        and f.accepted_at <= now
+        and f.accepted_at <= f.retrieved_at
+        and (f.retrieved_at <= now or f.representation == "numeric_extract")
     ]
     if len({f.cik for f in available}) != 1:
         return []
@@ -163,6 +242,9 @@ def filing_evidence(
         if f.form in amended or not f.body or "<!" in f.body:
             continue
         if hashlib.sha256(f.body.encode()).hexdigest() != f.sha256:
+            continue
+        if f.representation == "numeric_extract":
+            result.extend(_extract_evidence(f, thesis))
             continue
         try:
             root = ET.fromstring(f.body)

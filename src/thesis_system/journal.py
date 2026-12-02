@@ -22,6 +22,8 @@ def write_journal(directory: Path, ticket: Ticket, store: Store, evidence_ids: l
         "## Thesis and claims",
         thesis.raw_text,
     ]
+    if ticket.replay_provenance:
+        lines.append(f"Replay clock {ticket.created_at.isoformat()}. {ticket.replay_provenance}")
     for claim in thesis.claims:
         lines.append(f"- {claim.id} — {claim.statement}")
     lines.append("## Evidence (with sources)")
@@ -35,7 +37,8 @@ def write_journal(directory: Path, ticket: Ticket, store: Store, evidence_ids: l
             lines.append(
                 f"  - {citation.origin} accession {citation.accession}, {citation.locator}, "
                 f"period {citation.period}, accepted {citation.accepted_at.isoformat()}, "
-                f"SHA-256 {citation.content_sha256}. Quoted text: {citation.quoted_text}"
+                f"{citation.hash_scope} SHA-256 {citation.content_sha256}. "
+                f"Quoted text: {citation.quoted_text}"
             )
     lines.extend(["## Instrument comparison", f"Snapshot: {ticket.snapshot_id or 'unavailable'}"])
     if provenance := ticket.comparison_provenance:
