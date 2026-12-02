@@ -143,6 +143,10 @@ def _build_locked(
     if not references.is_file():
         raise ValueError(f"Independent reference cases required for {request.tool_id}")
     reference_text = references.read_text()
+    holdout = root / "holdouts" / references.name
+    requires_holdout = request.tool_id in BOOTSTRAP
+    if requires_holdout and not holdout.is_file():
+        raise ValueError(f"Independent holdouts required for {request.tool_id}")
     if not isinstance(json.loads(reference_text), dict) or not json.loads(reference_text):
         raise ValueError("Independent reference cases must be a nonempty object")
     artifacts = materialize_artifacts(context, author(context, reference_text))
@@ -175,6 +179,7 @@ def _build_locked(
         path,
         Path(artifacts.suite_path),
         references,
+        holdout_path=holdout if requires_holdout or holdout.is_file() else None,
         image=sandbox.image,
         limits=SandboxLimits(sandbox.cpus, sandbox.memory_mb, sandbox.wall_time_s),
         canonical_tool_path=_source_path(prior, library) if prior else None,

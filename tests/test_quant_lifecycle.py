@@ -5,6 +5,7 @@ import os
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
+from shutil import copyfile
 
 import pytest
 from langchain_core.runnables import RunnableConfig
@@ -64,15 +65,21 @@ def test_real_docker_gate_rejects_fault_then_promotes_and_reuses(tmp_path: Path)
     refs.mkdir(parents=True)
     reference = {"cases": [{"payload": {"label": "control"}, "expected": {"label": "control"}}]}
     (refs / "fixture_echo.json").write_text(json.dumps(reference))
+    (root / "holdouts").mkdir()
+    (root / "holdouts/fixture_echo.json").write_text(
+        '{"cases":[{"payload":{"label":"private"},"expected":{"label":"private"}}]}'
+    )
     req = ConstructionRequest(query="fixture echo", tool_id="fixture_echo", tier="general")
     attempts = []
 
     def author(context: ConstructionContext, references: str) -> AuthoredArtifacts:
         assert context.request == req and json.loads(references) == reference
         attempts.append(context.mode)
-        source = SOURCE if len(attempts) > 1 else SOURCE.replace('payload["label"]', '"wrong"')
+        source = SOURCE if len(attempts) > 1 else SOURCE.replace('payload["label"]', '"control"')
         return AuthoredArtifacts(
-            candidate_source=source, gate_suite_source=SUITE, reference_cases_json=references
+            candidate_source=source,
+            gate_suite_source=SUITE,
+            reference_cases_json=json.dumps(reference),
         )
 
     with pytest.raises(ValueError, match="gate failed"):
@@ -101,6 +108,10 @@ def test_option_graph_uses_promoted_fixture_only(tmp_path: Path, risk: RiskConfi
     (refs / "instrument_comparison.json").write_text(
         json.dumps({"cases": [{"payload": {"fixture": "option"}, "expected": expected}]})
     )
+    (root / "holdouts").mkdir()
+    (root / "holdouts/instrument_comparison.json").write_text(
+        json.dumps({"cases": [{"payload": {"fixture": "option-replay"}, "expected": expected}]})
+    )
     req = ConstructionRequest(
         query="instrument comparison", tool_id="instrument_comparison", tier="general"
     )
@@ -125,27 +136,20 @@ def test_option_graph_uses_promoted_fixture_only(tmp_path: Path, risk: RiskConfi
     ):
         case = market.model_copy(deep=True)
         if scenario == "supported":
-            inputs = {
-                "right": "call",
-                "strike": 100,
-                "limit_price": 2.1,
-                "quantity": 1,
-                "multiplier": 100,
-                "fees": 1,
-            }
-            oracle = {"break_even": 102.11}
-            (refs / "payoff_break_even.json").write_text(
-                json.dumps({"cases": [{"payload": inputs, "expected": oracle}]})
-            )
+            for folder in ("reference_cases", "holdouts"):
+                (root / folder).mkdir(exist_ok=True)
+                relative = Path(folder) / "payoff_break_even.json"
+                copyfile(REPO_ROOT / "quant_tools" / relative, root / relative)
 
             def checker(context: ConstructionContext, references: str) -> AuthoredArtifacts:
-                reference = json.loads(references)["cases"][0]
                 source = SOURCE.replace("fixture_echo", "payoff_break_even")
                 source = source.replace(
                     'return {"label": payload["label"]}',
-                    f"if payload != {reference['payload']!r}:\n"
-                    "        raise ValueError('unknown fixture')\n"
-                    f"    return {reference['expected']!r}",
+                    'cost = payload["limit_price"] + payload["fees"] / '
+                    '(payload["quantity"] * payload["multiplier"])\n'
+                    '    sign = 1 if payload["right"] == "call" else -1\n'
+                    '    return {"break_even": payload["strike"] + sign * cost, '
+                    '"maximum_debit": cost * payload["quantity"] * payload["multiplier"]}',
                 )
                 return AuthoredArtifacts(
                     candidate_source=source,

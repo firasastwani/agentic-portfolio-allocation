@@ -1,0 +1,44 @@
+{
+  "description": "European ACT/365 fixed, continuous rates. Theta per year, vega and rho per unit change. S=K=100, d1=.35, d2=.15; put via parity.",
+  "cases": [
+    {
+      "payload": {
+        "spot": 100,
+        "strike": 100,
+        "rate": 0.05,
+        "dividend_yield": 0,
+        "days": 365,
+        "volatility": 0.2,
+        "right": "call"
+      },
+      "expected": {
+        "price": 10.4505835722,
+        "delta": 0.6368306512,
+        "gamma": 0.01876201735,
+        "theta": -6.4140275464,
+        "vega": 37.52403469,
+        "rho": 53.23248155
+      },
+      "tolerances": {
+        "price": {
+          "absolute": 1e-7
+        },
+        "delta": {
+          "absolute": 1e-7
+        },
+        "gamma": {
+          "absolute": 1e-7
+        },
+        "theta": {
+          "absolute": 1e-7
+        },
+        "vega": {
+          "absolute": 1e-7
+        },
+        "rho": {
+          "absolute": 1e-7
+        }
+      }
+    }
+  ]
+}

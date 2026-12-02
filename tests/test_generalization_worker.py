@@ -32,10 +32,13 @@ def test_worker_restarts_gates_refactor_and_reuses(
         {"cases": [{"payload": {"label": "control"}, "expected": {"label": "control"}}]}
     )
     (refs / "fixture_echo.json").write_text(reference)
+    (root / "holdouts").mkdir()
+    (root / "holdouts/fixture_echo.json").write_text(reference.replace("control", "private-probe"))
     fid = foundation_id("fixture_echo")
     calls = []
 
     def author(ctx: ConstructionContext, references: str) -> AuthoredArtifacts:
+        assert "private-probe" not in references + ctx.model_dump_json()
         calls.append(ctx.request.tool_id)
         src = SOURCE.replace("fixture_echo", ctx.request.tool_id)
         if ctx.request.tier == "specialized":

@@ -1,0 +1,24 @@
+{
+  "description": "European CRR, zero yield and rate. Annual sigma=ln(2), one annual step gives up=2, down=0.5, risk-neutral p=1/3.",
+  "cases": [
+    {
+      "payload": {
+        "spot": 100,
+        "strike": 100,
+        "years": 1,
+        "steps": 1,
+        "volatility": 0.6931471805599453,
+        "rate": 0,
+        "right": "call"
+      },
+      "expected": {
+        "price": 33.333333333333336
+      },
+      "tolerances": {
+        "price": {
+          "absolute": 1e-8
+        }
+      }
+    }
+  ]
+}

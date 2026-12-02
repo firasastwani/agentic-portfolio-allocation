@@ -3,6 +3,7 @@
 import ast
 import hashlib
 import json
+import math
 import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -52,9 +53,42 @@ class GateResult(BaseModel):
         return set(self.passed) == set(CHECKS) and all(self.passed.values())
 
 
+class NumericTolerance(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+    absolute: float = Field(default=0, ge=0)
+    relative: float = Field(default=0, ge=0, lt=1)
+
+
 class ReferenceCase(BaseModel):
     payload: dict[str, object]
     expected: dict[str, object] = Field(min_length=1)
+    tolerances: dict[str, NumericTolerance] = Field(default_factory=dict)
+
+    def matches(self, actual: dict[str, object]) -> bool:
+        if actual.keys() != self.expected.keys() or self.tolerances.keys() - actual.keys():
+            return False
+        for key, expected in self.expected.items():
+            observed = actual[key]
+            tolerance = self.tolerances.get(key)
+            if tolerance is None:
+                if json.dumps(observed, sort_keys=True, allow_nan=False) != json.dumps(
+                    expected, sort_keys=True, allow_nan=False
+                ):
+                    return False
+            elif (
+                not isinstance(expected, (float, int))
+                or isinstance(expected, bool)
+                or not isinstance(observed, (float, int))
+                or isinstance(observed, bool)
+                or not math.isfinite(observed)
+                or not math.isfinite(expected)
+                or not math.isclose(
+                    observed, expected, abs_tol=tolerance.absolute, rel_tol=tolerance.relative
+                )
+            ):
+                return False
+        return True
 
 
 class ReferenceCases(BaseModel):
@@ -128,6 +162,7 @@ def run_gate(
     limits: SandboxLimits,
     canonical_tool_path: Path | None = None,
     dependencies: dict[str, bytes] | None = None,
+    holdout_path: Path | None = None,
 ) -> GateResult:
     """Run a candidate-owned test suite twice inside Docker, under host-owned policy.
 
@@ -148,6 +183,9 @@ def run_gate(
         return _failed(tool_path, "Reference-case fixture is required", static=True)
     try:
         references = ReferenceCases.model_validate_json(reference_cases_path.read_bytes())
+        holdouts = (
+            ReferenceCases.model_validate_json(holdout_path.read_bytes()) if holdout_path else None
+        )
     except (OSError, ValueError) as error:
         return _failed(tool_path, f"Reference-case fixture is not valid JSON: {error}", static=True)
 
@@ -176,13 +214,13 @@ def run_gate(
         try:
             with TemporaryDirectory() as directory:
                 payload = Path(directory) / "payload.json"
-                for case in references.cases:
+                for case in references.cases + (holdouts.cases if holdouts else []):
                     payload.write_text(json.dumps(case.payload, allow_nan=False))
-                    expected = json.dumps(case.expected, sort_keys=True, allow_nan=False)
+                    previous = None
                     modules = [tool_path, tool_path]
                     if canonical_tool_path is not None:
                         modules.append(canonical_tool_path)
-                    for module in modules:
+                    for index, module in enumerate(modules):
                         actual = run_in_sandbox(
                             RUNNER_PATH,
                             [module, payload],
@@ -190,11 +228,17 @@ def run_gate(
                             image=image,
                             dependencies=dependencies,
                         )
-                        if json.dumps(actual, sort_keys=True, allow_nan=False) != expected:
+                        serialized = json.dumps(actual, sort_keys=True, allow_nan=False)
+                        if index == 1 and previous != serialized:
+                            return _failed(
+                                tool_path, "Candidate output changed on repeat", static=True
+                            )
+                        previous = serialized
+                        if not case.matches(actual):
                             return _failed(
                                 tool_path, "Independent reference output mismatch", static=True
                             )
-        except (OSError, ValueError, SandboxError) as error:
+        except (OSError, ValueError, OverflowError, SandboxError) as error:
             return _failed(tool_path, f"Independent reference run failed: {error}", static=True)
     passed = {**suite_checks, "determinism": deterministic, "static_checks": True}
     evidence = json.dumps(
@@ -205,6 +249,7 @@ def run_gate(
             },
             "suite": hashlib.sha256(suite_path.read_bytes()).hexdigest(),
             "independent_cases": references.model_dump(),
+            "holdouts": holdouts.model_dump() if holdouts else None,
             "image": image,
             "report": first,
             "checks": passed,

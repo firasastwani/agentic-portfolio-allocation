@@ -1,5 +1,45 @@
 # Development handoff
 
+## Offline quant reference gate
+
+New builds and repairs for all six bootstrap IDs require a matching host-owned
+`quant_tools/holdouts/<tool_id>.json`. The author, repair model and authored
+Docker suite receive only the public `reference_cases/<tool_id>.json`. During
+host grading the candidate receives one input payload per invocation. Existing
+non-bootstrap exact fixtures still work. A case can opt a named top-level
+numeric output into finite absolute/relative tolerance; other fields and the
+key set are exact. Candidate repeats must match exactly inside any tolerance.
+The promotion evidence digest covers public cases, holdouts and their tolerances.
+Existing receipts remain historical and do not establish that new holdouts ran.
+
+The Docker bootstrap test uses test-only simulated implementations, an
+optimistic authored suite and a disposable library. It promotes each family and
+reuses all six on the second run. It covers zero-dividend European prices and
+signed Greeks, IV inversion and an impossible price, sample log-return volatility,
+fee-adjusted long call/put break-even and debit, equal-capital expiration P&L
+for shares/no trade/calls/spreads, and European CRR pricing and convergence.
+Separate tests exercise memorization, repair-input isolation, wrong-sign and
+day-count perturbations, changed repeat outputs and authored tolerance weakening.
+The 73-day Greek holdout keeps rate × time and volatility × sqrt(time) identical
+to the one-year case. Parity fixes the put price and sign; changing the time
+scale changes annual theta, vega and rho. The two-step tree put pays 55 only
+after two down moves, with probability 4/9. Its separate 512-step convergence
+case allows 0.005 currency units against the analytic price.
+The option graph replay uses the independently tested fee-aware checker; its
+instrument recommendation is still recorded.
+
+Remaining offline work includes testing a calculated comparison with the graph's
+actual thesis/snapshot input and typed ticket output, including eligible/thin
+chains and recomputed sizing. The scalar scenario P&L fixtures cover arithmetic
+only. Test the agent-authored suite's actual mutation and branch-coverage evidence
+before relying on its self-report. Frozen primary-document content and SNEX
+claim/objection coverage remain separate work. No candidate was installed in
+the project library. Production calibration to provider Greeks/IV requires
+timestamped observations with verified conventions and independent tolerances.
+
+Verification: `THESIS_TEST_DOCKER=1 uv run --offline pytest -q` passed all
+101 tests in 84.93 seconds. Ruff passed and mypy found no issues in 84 source files.
+
 ## Manual position lifecycle and offline exit monitoring
 
 The local `--monitor-price` command records manual opens and closes in SQLite. A ticket

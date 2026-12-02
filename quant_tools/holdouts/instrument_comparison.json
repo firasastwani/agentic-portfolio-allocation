@@ -1,0 +1,46 @@
+{
+  "description": "Expiration scenario P&L on a common $1,000 maximum capital budget. Whole units, no fees. Quotes per share, contract multiplier 100. For a debit spread buy lower strike, sell upper strike. Bid/ask costs specified as entry debits.",
+  "cases": [
+    {
+      "payload": {"budget": 1000, "spot": 100, "terminal_spot": 110, "multiplier": 100,
+                  "eligible_contracts": []},
+      "expected": {"shares_pnl": 100, "no_trade_pnl": 0, "call_pnl": null, "spread_pnl": null}
+    },
+    {
+      "payload": {
+        "budget": 1000,
+        "spot": 100,
+        "terminal_spot": 130,
+        "call_strike": 100,
+        "upper_strike": 110,
+        "call_debit": 5,
+        "spread_debit": 2,
+        "multiplier": 100
+      },
+      "expected": {
+        "shares_pnl": 300,
+        "no_trade_pnl": 0,
+        "call_pnl": 5000,
+        "spread_pnl": 4000
+      }
+    },
+    {
+      "payload": {
+        "budget": 1000,
+        "spot": 100,
+        "terminal_spot": 105,
+        "call_strike": 100,
+        "upper_strike": 110,
+        "call_debit": 5,
+        "spread_debit": 2,
+        "multiplier": 100
+      },
+      "expected": {
+        "shares_pnl": 50,
+        "no_trade_pnl": 0,
+        "call_pnl": 0,
+        "spread_pnl": 1500
+      }
+    }
+  ]
+}

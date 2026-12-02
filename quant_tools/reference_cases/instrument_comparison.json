@@ -1,0 +1,23 @@
+{
+  "description": "Expiration scenario P&L on a common capital budget. Whole units, no fees. Quotes per share. For a debit spread buy lower strike, sell upper strike. An empty eligible_contracts list excludes options: return null option P&Ls.",
+  "cases": [
+    {
+      "payload": {
+        "budget": 1000,
+        "spot": 100,
+        "terminal_spot": 90,
+        "call_strike": 100,
+        "upper_strike": 110,
+        "call_debit": 5,
+        "spread_debit": 2,
+        "multiplier": 100
+      },
+      "expected": {
+        "shares_pnl": -100,
+        "no_trade_pnl": 0,
+        "call_pnl": -1000,
+        "spread_pnl": -1000
+      }
+    }
+  ]
+}

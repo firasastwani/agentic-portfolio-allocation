@@ -1,0 +1,38 @@
+{
+  "description": "European ACT/365 fixed. Invert premium in currency per share. Impossible premium returns invalid_price.",
+  "cases": [
+    {
+      "payload": {
+        "spot": 100,
+        "strike": 100,
+        "rate": 0.025,
+        "dividend_yield": 0,
+        "days": 730,
+        "right": "put",
+        "premium": 5.5735260223
+      },
+      "expected": {
+        "volatility": 0.1414213562373095
+      },
+      "tolerances": {
+        "volatility": {
+          "absolute": 1e-8
+        }
+      }
+    },
+    {
+      "payload": {
+        "spot": 100,
+        "strike": 100,
+        "rate": 0.05,
+        "dividend_yield": 0,
+        "days": 365,
+        "right": "call",
+        "premium": 101
+      },
+      "expected": {
+        "error": "invalid_price"
+      }
+    }
+  ]
+}
