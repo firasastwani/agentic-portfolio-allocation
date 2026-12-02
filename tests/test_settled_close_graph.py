@@ -11,7 +11,7 @@ import pytest
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
-from textual.widgets import Input, RichLog
+from textual.widgets import Input, RichLog, Static
 
 from tests.conftest import REPO_ROOT
 from thesis_system.config import RiskConfig, Settings, load_app_config
@@ -192,7 +192,16 @@ def test_session_graph(
 
 @pytest.mark.parametrize(
     "fault",
-    ["", "missing_history", "regular", "outage", "early_expiry", "early_closed", "repriced"],
+    [
+        "",
+        "missing_history",
+        "no_positions",
+        "regular",
+        "outage",
+        "early_expiry",
+        "early_closed",
+        "repriced",
+    ],
 )
 def test_pilot_session_review(
     tmp_path: Path, store: Store, risk: RiskConfig, monkeypatch: pytest.MonkeyPatch, fault: str
@@ -214,13 +223,30 @@ def test_pilot_session_review(
     app = ThesisApp(Settings(tmp_path, config / "risk.toml", config / "app.toml"), replay=case)
     app.context = replace(app.context, market_data=ctx.market_data)
 
+    if fault == "no_positions":
+        app.context = replace(app.context, portfolio_source=None)
+
     async def run() -> str:
         async with app.run_test(size=(150, 45)) as pilot:
             for command in (case.raw_thesis, "confirm", "approve"):
-                if command == "approve" and not fault:
+                if command == "approve" and not regular:
+                    footer = str(app.query_one("#action", Static).render())
+                    if fault in ("outage", "missing_history"):
+                        assert "Assessment unavailable" in footer and "complete" not in footer
+                    elif fault == "no_positions":
+                        assert "Public research complete" in footer
+                        assert "Portfolio risk and sizing unavailable" in footer
+                        assert "Refresh current positions" in footer
+                    else:
+                        assert "Research assessment complete" in footer
+                    await pilot.press("ctrl+n", "ctrl+r", "enter")
+                    assert str(app.query_one("#action", Static).render()) == footer
+                if command == "approve" and fault in ("", "no_positions", "missing_history"):
                     await pilot.resize_terminal(100, 32)
                     await pilot.pause()
-                    app.save_screenshot("after-hours.svg", path=str(tmp_path))
+                    app.save_screenshot(
+                        f"after-hours-{fault or 'complete'}.svg", path=str(tmp_path)
+                    )
                 if command == "approve" and fault == "early_closed":
                     app.context = replace(app.context, review_clock=lambda: now.replace(hour=18))
                 if command == "approve" and fault == "repriced":

@@ -73,7 +73,13 @@ HELP = (
 
 def render_closed_assessment(state: RunState, store: Store) -> str:
     lines = ["Market closed · analysis only"]
-    if reason := state.get("preflight_reason"):
+    reason = state.get("preflight_reason")
+    if reason or state.get("assessment_status") == "unavailable":
+        reason = reason or "Refresh the analysis records."
+        if "close unavailable" in reason:
+            reason += " Refresh verified regular-session closing data."
+        elif reason == "Market snapshot unavailable.":
+            reason += " Refresh market data."
         return "\n".join(
             [
                 *lines,
@@ -81,11 +87,14 @@ def render_closed_assessment(state: RunState, store: Store) -> str:
                 "No action. Refresh the missing inputs and rerun the thesis.",
             ]
         )
-    report = store.get_record(
-        "market_validation", state["market_snapshot_id"], MarketDataValidationReport
-    )
-    close = report.settled_close
-    ticket = store.get_ticket(state["ticket_id"])
+    try:
+        report = store.get_record(
+            "market_validation", state["market_snapshot_id"], MarketDataValidationReport
+        )
+        close = report.settled_close
+        ticket = store.get_ticket(state["ticket_id"])
+    except KeyError:
+        close = ticket = None
     if close is None or ticket is None:
         return "\n".join(
             [*lines, "Assessment unavailable. Refresh the analysis records. No action."]
@@ -133,7 +142,25 @@ def render_closed_assessment(state: RunState, store: Store) -> str:
             "No action. Refresh quotes and risk checks during the regular session.",
         ]
     )
+    account_status = state.get("portfolio_status")
+    if account_status in {"unavailable", "stale"} or not state.get("portfolio_snapshot_id"):
+        lines.insert(
+            -1,
+            "Portfolio risk and sizing unavailable. "
+            "Refresh current positions to assess account exposure.",
+        )
+    elif account_status == "overlap":
+        lines.insert(-1, "Portfolio overlap detected. Review the existing exposure.")
     return "\n".join(lines)
+
+
+def closed_assessment_status(report: str) -> str:
+    for line in report.splitlines():
+        if line.startswith("Assessment unavailable"):
+            return line
+        if line.startswith(("Portfolio risk and sizing unavailable", "Portfolio overlap detected")):
+            return "Public research complete · " + line
+    return "Research assessment complete · No action"
 
 
 def render_ticket(ticket: Ticket) -> str:
@@ -743,7 +770,8 @@ class ThesisApp(App[None]):
             else:
                 self._write_message("Historical ticket. Start a new thesis for a fresh review.")
         elif snapshot.values.get("closed_session"):
-            self._prompt("Assessment complete  ·  No action", "Describe your next thesis…")
+            report = render_closed_assessment(cast(RunState, snapshot.values), self.context.store)
+            self._prompt(closed_assessment_status(report), "Describe your next thesis…")
         elif snapshot.next == ("parse_thesis",):
             self._prompt("Run interrupted", "Type /retry to resume an unfinished draft")
         self._refresh_status()
@@ -1230,6 +1258,8 @@ class ThesisApp(App[None]):
                         for marker in (
                             "Research verdict:",
                             "Assessment unavailable",
+                            "Portfolio risk and sizing unavailable",
+                            "Portfolio overlap detected",
                             "regular close:",
                             "No action.",
                         )
@@ -1239,7 +1269,7 @@ class ThesisApp(App[None]):
                     + "\nF2 · Research and sources"
                 )
                 if visible:
-                    self._prompt("Assessment complete  ·  No action", "Describe your next thesis…")
+                    self._prompt(closed_assessment_status(report), "Describe your next thesis…")
                 return
             ticket = self.context.store.get_ticket(result["ticket_id"])
             if ticket and not ticket.reviewable:
