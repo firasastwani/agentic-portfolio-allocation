@@ -16,6 +16,10 @@ from thesis_system.market_data.validation import (
 )
 
 
+class ClosedSnapshotUnavailable(RuntimeError):
+    """The regular session is closed and even the underlying snapshot is unavailable."""
+
+
 class FullChainSource(Protocol):
     def fetch_full_option_chain(self, ticker: str) -> MarketSnapshot: ...
 
@@ -45,6 +49,15 @@ class MarketDataPipeline:
         self._archive = archive
         self._calendar = calendar
         self._clock = clock or (lambda: datetime.now(UTC))
+
+    def share_review_deadline(self, snapshot: MarketSnapshot, now: datetime) -> datetime | None:
+        session = self._calendar.session_at(now)
+        if session.closes_at is None or not self.current_for_pricing(snapshot, now):
+            return None
+        deadline = min(
+            session.closes_at, self._validator.quote_deadline(snapshot.underlying.provenance.as_of)
+        )
+        return deadline if now < deadline else None
 
     def option_review_deadline(
         self, snapshot: MarketSnapshot, contract_symbol: str, now: datetime
@@ -102,10 +115,15 @@ class MarketDataPipeline:
         try:
             snapshot = self._source.fetch_full_option_chain(ticker)
         except Exception:
-            if session.market_is_open or stock_only is None:
+            if session.market_is_open:
                 raise
+            if stock_only is None:
+                raise ClosedSnapshotUnavailable from None
             # A missing option book cannot prevent independent closed-session research.
-            snapshot = stock_only(ticker)
+            try:
+                snapshot = stock_only(ticker)
+            except Exception as error:
+                raise ClosedSnapshotUnavailable from error
         report = self._validator.validate(
             snapshot,
             now=now,
@@ -131,6 +149,7 @@ class MarketDataPipeline:
                 and close.session_close + timedelta(minutes=15)
                 <= close.retrieved_at
                 <= self._clock()
+                and close.bar_date_label <= session.closes_at
                 and close.bar_date_label.astimezone(UTC).date() == session.session_date
             ):
                 report.settled_close = close

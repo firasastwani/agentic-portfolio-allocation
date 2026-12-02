@@ -1,5 +1,6 @@
 """Exercise the regular and closed-session graph with synthetic Webull responses."""
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, tzinfo
 from pathlib import Path
@@ -10,9 +11,10 @@ import pytest
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
+from textual.widgets import Input, RichLog
 
 from tests.conftest import REPO_ROOT
-from thesis_system.config import RiskConfig, load_app_config
+from thesis_system.config import RiskConfig, Settings, load_app_config
 from thesis_system.domain.quant import QuantResult
 from thesis_system.graph.build import build_graph
 from thesis_system.graph.state import RunContext
@@ -24,27 +26,10 @@ from thesis_system.market_data.snapshots import SnapshotArchive
 from thesis_system.market_data.validation import MarketDataValidationReport, MarketDataValidator
 from thesis_system.replay import ReplayCase, replay_context
 from thesis_system.storage import Store
+from thesis_system.tui import ThesisApp
 
 
-@pytest.mark.parametrize(
-    ("instant", "day", "fault"),
-    [
-        ("2026-11-26T18:00", "2026-11-25", ""),
-        ("2026-11-29T16:00", "2026-11-27", ""),
-        ("2026-11-30T12:00", "2026-11-27", ""),
-        ("2026-12-01T22:00", "2026-12-01", ""),
-        ("2026-12-01T22:00", "2026-12-01", "no_evidence"),
-        ("2026-12-01T22:00", "2026-11-30", "stale"),
-        ("2026-12-01T22:00", "2026-12-01", "corrupt"),
-        ("2026-12-01T22:00", "2026-12-01", "naive"),
-        ("2026-12-01T22:00", "2026-12-01", "no_book"),
-        ("2026-12-01T22:00", "2026-12-01", "missing_history"),
-        ("2026-12-01T22:00", "2026-12-01", "wrong_symbol"),
-        ("2026-12-01T21:05", "2026-12-01", "unfinished"),
-        ("2026-12-01T16:00", "2026-11-30", "regular"),
-    ],
-)
-def test_session_graph(
+def fixture_market(
     tmp_path: Path,
     store: Store,
     risk: RiskConfig,
@@ -52,7 +37,7 @@ def test_session_graph(
     instant: str,
     day: str,
     fault: str,
-) -> None:
+) -> tuple[RunContext, ReplayCase, Mock, datetime]:
     now = datetime.fromisoformat(instant).replace(tzinfo=UTC)
 
     class Clock(datetime):
@@ -110,7 +95,9 @@ def test_session_graph(
                     "symbol": "BAD" if fault == "wrong_symbol" else "DEMO",
                     "result": [
                         {
-                            "time": day + "T00:00:00" + ("" if fault == "naive" else "Z"),
+                            "time": day
+                            + ("T23:59:00" if fault == "future" else "T00:00:00")
+                            + ("" if fault == "naive" else "Z"),
                             "open": 120,
                             "low": 110,
                             "high": 130,
@@ -129,6 +116,38 @@ def test_session_graph(
         source, MarketDataValidator(policy), archive, UsEquityMarketCalendar(), lambda: now
     )
     ctx = replace(ctx, market_data=pipeline)
+    return ctx, case, client, now
+
+
+@pytest.mark.parametrize(
+    ("instant", "day", "fault"),
+    [
+        ("2026-11-26T18:00", "2026-11-25", ""),
+        ("2026-11-29T16:00", "2026-11-27", ""),
+        ("2026-11-30T12:00", "2026-11-27", ""),
+        ("2026-12-01T22:00", "2026-12-01", ""),
+        ("2026-12-01T22:00", "2026-12-01", "no_evidence"),
+        ("2026-12-01T22:00", "2026-11-30", "stale"),
+        ("2026-12-01T22:00", "2026-12-01", "future"),
+        ("2026-12-01T22:00", "2026-12-01", "corrupt"),
+        ("2026-12-01T22:00", "2026-12-01", "naive"),
+        ("2026-12-01T22:00", "2026-12-01", "no_book"),
+        ("2026-12-01T22:00", "2026-12-01", "missing_history"),
+        ("2026-12-01T22:00", "2026-12-01", "wrong_symbol"),
+        ("2026-12-01T21:05", "2026-12-01", "unfinished"),
+        ("2026-12-01T16:00", "2026-11-30", "regular"),
+    ],
+)
+def test_session_graph(
+    tmp_path: Path,
+    store: Store,
+    risk: RiskConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    instant: str,
+    day: str,
+    fault: str,
+) -> None:
+    ctx, case, client, now = fixture_market(tmp_path, store, risk, monkeypatch, instant, day, fault)
     graph = build_graph(InMemorySaver(), review_claims=True)
     config: RunnableConfig = {"configurable": {"thread_id": "session"}}
     graph.invoke({"raw_thesis": case.raw_thesis}, config, context=ctx)
@@ -137,7 +156,7 @@ def test_session_graph(
     assert ticket and ticket.snapshot_id
     report = store.get_record("market_validation", ticket.snapshot_id, MarketDataValidationReport)
     if fault == "regular":
-        assert report.usable_for_pricing and "__interrupt__" in result
+        assert report.usable_for_pricing and "__interrupt__" not in result
         client.market_data.get_batch_history_bar.assert_not_called()
         return
     assert not report.usable_for_pricing and not report.usable_contract_symbols
@@ -169,3 +188,75 @@ def test_session_graph(
         assert "Watchlist" in ticket.decision.what_would_change_mind
     if fault == "no_evidence":
         assert "Insufficient primary evidence" in ticket.decision.what_would_change_mind
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["", "missing_history", "regular", "outage", "early_expiry", "early_closed", "repriced"],
+)
+def test_pilot_session_review(
+    tmp_path: Path, store: Store, risk: RiskConfig, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    regular = fault in {"regular", "early_expiry", "early_closed", "repriced"}
+    instant = "2026-12-01T16:00" if regular else "2026-12-01T22:00"
+    if fault.startswith("early"):
+        instant = "2026-11-27T17:59:55"
+    ctx, case, client, now = fixture_market(
+        tmp_path, store, risk, monkeypatch, instant, "2026-12-01", fault
+    )
+    if fault == "outage":
+        client.market_data.get_snapshot.side_effect = OSError("offline")
+    if fault.startswith("early"):
+        for row in case.evidence:
+            row.item.retrieved_at = now
+            row.item.published_at = now.date()
+    config = REPO_ROOT / "config"
+    app = ThesisApp(Settings(tmp_path, config / "risk.toml", config / "app.toml"), replay=case)
+    app.context = replace(app.context, market_data=ctx.market_data)
+
+    async def run() -> str:
+        async with app.run_test(size=(150, 45)) as pilot:
+            for command in (case.raw_thesis, "confirm", "approve"):
+                if command == "approve" and fault == "early_closed":
+                    app.context = replace(app.context, review_clock=lambda: now.replace(hour=18))
+                if command == "approve" and fault == "repriced":
+                    client.market_data.get_snapshot.return_value.json()[0]["ask"] = 101
+                app.query_one(Input).value = command
+                await pilot.press("enter")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+            return "\n".join(line.text for line in app.query_one(RichLog).lines)
+
+    transcript = asyncio.run(run())
+    if regular:
+        assert "approve or reject?" in transcript
+        decision = "rejected" if fault in {"early_closed", "repriced"} else "approved"
+        assert f"Run finished: {decision}" in transcript
+        if fault == "early_expiry":
+            with app.context.store._connect() as connection:
+                (expires,) = connection.execute("SELECT expires_at FROM approval").fetchone()
+            assert datetime.fromisoformat(expires) == now.replace(hour=18, minute=0, second=0)
+        return
+    assert "approve or reject?" not in transcript and "No ticket is awaiting review" in transcript
+    assert "Trade:" not in transcript and "at limit" not in transcript
+    with app.context.store._connect() as connection:
+        assert connection.execute("SELECT count(*) FROM approval").fetchone() == (0,)
+    if fault == "":
+        for label in (
+            "Research assessment complete",
+            "regular close: 127.35",
+            "webull:regular:D",
+            "forward adjusted",
+            "2026-12-01T21:00:00",
+            "Hypothesis:",
+            "Evidence (",
+            "Critic",
+            "+5% → 133.72",
+            "Research verdict: Watchlist",
+            "No action",
+        ):
+            assert label in transcript
+    elif fault == "outage":
+        assert "Market closed" in transcript and "Assessment unavailable" in transcript
+    elif fault == "missing_history":
+        assert "Assessment unavailable" in transcript and "close unavailable" in transcript

@@ -34,33 +34,24 @@ def _start(
     return graph, config, context, result
 
 
-def test_run_pauses_at_human_gate_with_persisted_draft_ticket(
-    store: Store, risk: RiskConfig
-) -> None:
+def test_wait_finishes_without_review(store: Store, risk: RiskConfig) -> None:
     *_, result = _start(store, risk)
-    assert "__interrupt__" in result
+    assert "__interrupt__" not in result
     ticket = store.get_ticket(result["ticket_id"])
     assert ticket is not None
     assert ticket.decision.outcome == "wait"
     assert store.latest_approval(ticket.id) is None
 
 
-@pytest.mark.parametrize(("answer", "approval"), [("reject", "rejected"), ("yes", "rejected")])
-def test_anything_but_approve_rejects(
-    store: Store, risk: RiskConfig, answer: str, approval: str
-) -> None:
+@pytest.mark.parametrize("answer", ["approve", "reject", "yes"])
+def test_wait_cannot_be_reviewed(store: Store, risk: RiskConfig, answer: str) -> None:
     graph, config, context, result = _start(store, risk)
     final = graph.invoke(Command(resume=answer), config, context=context)
-    assert final["approval"] == approval
-    assert store.latest_approval(result["ticket_id"]) == approval
-    assert "placed" not in final
-
-
-def test_approval_in_recommend_only_mode_places_nothing(store: Store, risk: RiskConfig) -> None:
-    graph, config, context, result = _start(store, risk)
-    final = graph.invoke(Command(resume="approve"), config, context=context)
-    assert store.latest_approval(result["ticket_id"]) == "approved"
-    assert final["placed"] == "not_placed"
+    assert "approval" not in final and "placed" not in final
+    ticket = store.get_ticket(result["ticket_id"])
+    assert ticket and store.latest_review(ticket.id) is None
+    with pytest.raises(ValueError, match="priced proceed"):
+        store.record_approval(ticket, "approved")
 
 
 def test_review_binding_and_expiry(store: Store, risk: RiskConfig) -> None:
@@ -68,6 +59,13 @@ def test_review_binding_and_expiry(store: Store, risk: RiskConfig) -> None:
     ticket = store.get_ticket(result["ticket_id"])
     assert ticket
     now = datetime.now(UTC)
+    ticket.id = "priced_fixture"
+    ticket.decision.outcome = "proceed"
+    ticket.decision.objections = []
+    ticket.structure = "shares"
+    ticket.limit_price = 100
+    ticket.quantity = 1
+    store.save_ticket(ticket)
     expires = now + timedelta(seconds=20)
     modified = ticket.model_copy(update={"quantity": 10.0})
     with pytest.raises(ValueError, match="exact persisted ticket"):

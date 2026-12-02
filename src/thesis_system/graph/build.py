@@ -60,7 +60,15 @@ def build_graph(
     for name, node in READ_ONLY_NODES.items():
         g.add_node(name, node)
     if replay is not None and replay.recorded_comparison is not None:
-        g.add_node("quant", replay.replay_quant)
+
+        def replay_or_settled_quant(state: RunState, runtime: Runtime[RunContext]) -> RunState:
+            return (
+                quant(state, runtime)
+                if state.get("settled_analysis")
+                else replay.replay_quant(state, runtime)
+            )
+
+        g.add_node("quant", replay_or_settled_quant)
     else:
         g.add_node("quant", quant)
     g.add_node("critic", critique)

@@ -282,6 +282,8 @@ class Store:
                 or row[0] != Ticket.model_validate_json(row[1]).content_hash()
             ):
                 raise ValueError("Approval requires the exact persisted ticket")
+            if decision == "approved" and not ticket.reviewable:
+                raise ValueError("Approval requires a priced proceed ticket")
             conn.execute(
                 "INSERT INTO approval (ticket_id, content_hash, decision, decided_at, expires_at)"
                 " VALUES (?, ?, ?, ?, ?)",

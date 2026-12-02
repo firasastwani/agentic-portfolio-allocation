@@ -33,6 +33,9 @@ from thesis_system.brokers.portfolio import WebullPortfolio
 from thesis_system.brokers.webull import WebullCredentials, api_client, data_client
 from thesis_system.chat_session import ChatHistory, RequestUsage
 from thesis_system.config import Settings, load_app_config, load_app_environment, load_risk_config
+from thesis_system.domain.evidence import ResearchEvidence
+from thesis_system.domain.quant import QuantResult
+from thesis_system.domain.thesis import Thesis
 from thesis_system.domain.ticket import DISCLAIMER, Ticket
 from thesis_system.graph.build import build_graph
 from thesis_system.graph.state import RunContext, RunState
@@ -45,7 +48,7 @@ from thesis_system.market_data import (
     UsEquityMarketCalendar,
     WebullMarketData,
 )
-from thesis_system.market_data.validation import MarketDataValidator
+from thesis_system.market_data.validation import MarketDataValidationReport, MarketDataValidator
 from thesis_system.monitor import MonitorResult, PriceObservation, check_position, due_reviews
 from thesis_system.quant.generalization import work_once
 from thesis_system.quant.workflow import model_author
@@ -59,6 +62,69 @@ HELP = (
     "Type a thesis. Commands: resume <thesis-id>, memory show, review, review due, "
     "excerpt <claim-id> <evidence-id>, approve, reject. Ctrl+Q quits."
 )
+
+
+def render_closed_assessment(state: RunState, store: Store) -> str:
+    lines = ["Market closed · analysis only"]
+    if reason := state.get("preflight_reason"):
+        return "\n".join(
+            [
+                *lines,
+                f"Assessment unavailable: {reason}",
+                "No action. Refresh the missing inputs and rerun the thesis.",
+            ]
+        )
+    report = store.get_record(
+        "market_validation", state["market_snapshot_id"], MarketDataValidationReport
+    )
+    close = report.settled_close
+    ticket = store.get_ticket(state["ticket_id"])
+    if close is None or ticket is None:
+        return "\n".join(
+            [*lines, "Assessment unavailable. Refresh the analysis records. No action."]
+        )
+    thesis = store.get_record("thesis", state["thesis_id"], Thesis)
+    lines.extend(
+        [
+            "Research assessment complete",
+            f"{close.ticker} regular close: {close.price:,.2f} "
+            f"as of {close.session_close.isoformat()}",
+            f"Source: {close.source} ({close.adjustment_basis.replace('_', ' ')}); "
+            f"retrieved {close.retrieved_at.isoformat()}",
+        ]
+    )
+    for claim in thesis.claims:
+        lines.append(f"Hypothesis: {claim.statement}")
+    for eid in ticket.decision.evidence_ids:
+        item = store.get_record("evidence", eid, ResearchEvidence)
+        lines.append(
+            f"Evidence ({item.direction}, {item.kind}): {item.statement} "
+            f"— {item.publisher}, {item.source_reference}"
+        )
+    if not ticket.decision.evidence_ids:
+        lines.append("Evidence: none collected.")
+    for objection in ticket.decision.objections:
+        lines.append(f"Critic ({objection.severity}): {objection.text}")
+    if not ticket.decision.objections:
+        lines.append("Critic: no objections recorded.")
+    for qid in ticket.quant_result_ids:
+        quant_result = store.get_record("quant_result", qid, QuantResult)
+        scenarios = quant_result.outputs.get("underlying_sensitivity")
+        if isinstance(scenarios, list):
+            lines.append(
+                "Underlying scenarios (hypothetical): "
+                + ", ".join(
+                    f"{row['assumed_return']:+.0%} → {row['reference_price']:,.2f}"
+                    for row in scenarios
+                )
+            )
+    lines.extend(
+        [
+            f"Research verdict: {ticket.decision.what_would_change_mind}",
+            "No action. Refresh quotes and risk checks during the regular session.",
+        ]
+    )
+    return "\n".join(lines)
 
 
 def render_ticket(ticket: Ticket) -> str:
@@ -700,13 +766,26 @@ class ThesisApp(App[None]):
                     + (" Or type confirm." if payload["ready"] else "")
                 )
                 return
-            self._open_tickets.add(thread_id)
             ticket = self.context.store.get_ticket(result["ticket_id"])
-            say(render_ticket(ticket) if ticket else "Ticket missing.")
+            if ticket is None or not ticket.reviewable:
+                if visible:
+                    self._pending_thread = None
+                say("No priced recommendation is available for review.")
+                return
+            self._open_tickets.add(thread_id)
+            say(render_ticket(ticket))
             say("approve or reject?")
         else:
             if visible:
                 self._pending_thread = None
+            if result.get("closed_session"):
+                say(render_closed_assessment(cast(RunState, result), self.context.store))
+                return
+            ticket = self.context.store.get_ticket(result["ticket_id"])
+            if ticket and not ticket.reviewable:
+                say(render_ticket(ticket))
+                say("No action. Run finished, placed: not_placed.")
+                return
             say(
                 f"Run finished: {result.get('approval', 'n/a')}, "
                 f"placed: {result.get('placed', 'not_placed')}."

@@ -206,29 +206,30 @@ def assemble_ticket(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         check_ticket_limits(ticket.structure, ticket.max_loss, ticket.equity_at_ticket, risk.limits)
     reference = runtime.context.replay_price_reference
     pipeline = runtime.context.market_data
-    if not ticket.structure:
-        ticket.manual_ladder = ManualLadder(reason="No trade was recommended.")
-    elif reference and pipeline and ticket.snapshot_id:
-        snapshot = store.get_record("market_snapshot", ticket.snapshot_id, MarketSnapshot)
-        ticket.manual_ladder = manual_preview(
-            ticket,
-            snapshot,
-            reference,
-            risk.limits,
-            pipeline.validation_policy,
-            ticket.created_at,
-            risk.manual_walk,
-            store.get_record(
-                "portfolio", state["portfolio_snapshot_id"], PortfolioContext
-            ).retrieved_at
-            + timedelta(seconds=risk.limits.portfolio_max_age_seconds),
-        )
-    else:
-        ticket.manual_ladder = ManualLadder(
-            reason="Independent fair cap, tick and fee reference unavailable."
-        )
+    if not state.get("closed_session"):
+        if not ticket.structure:
+            ticket.manual_ladder = ManualLadder(reason="No trade was recommended.")
+        elif reference and pipeline and ticket.snapshot_id:
+            snapshot = store.get_record("market_snapshot", ticket.snapshot_id, MarketSnapshot)
+            ticket.manual_ladder = manual_preview(
+                ticket,
+                snapshot,
+                reference,
+                risk.limits,
+                pipeline.validation_policy,
+                ticket.created_at,
+                risk.manual_walk,
+                store.get_record(
+                    "portfolio", state["portfolio_snapshot_id"], PortfolioContext
+                ).retrieved_at
+                + timedelta(seconds=risk.limits.portfolio_max_age_seconds),
+            )
+        else:
+            ticket.manual_ladder = ManualLadder(
+                reason="Independent fair cap, tick and fee reference unavailable."
+            )
     store.save_ticket(ticket)
-    if runtime.context.journal_dir is not None:
+    if runtime.context.journal_dir is not None and not state.get("closed_session"):
         write_journal(runtime.context.journal_dir, ticket, store, state.get("evidence_ids", []))
     store.audit(
         "ticket_created",
@@ -246,6 +247,8 @@ def human_gate(state: RunState, runtime: Runtime[RunContext]) -> RunState:
     ticket = store.get_ticket(state["ticket_id"])
     if ticket is None:
         raise KeyError(f"Ticket {state['ticket_id']!r} not found")
+    if not ticket.reviewable:
+        return {}
     answer = interrupt({"ticket_id": ticket.id, "question": "approve or reject?"})
     decision: ApprovalDecision = "approved" if answer == "approve" else "rejected"
     now = runtime.context.review_clock()
@@ -304,6 +307,32 @@ def human_gate(state: RunState, runtime: Runtime[RunContext]) -> RunState:
         if deadline is None:
             decision = "rejected"
             store.audit("option_review_expired", {"ticket_id": ticket.id})
+    if decision == "approved" and ticket.structure == "shares":
+        pipeline = runtime.context.market_data
+        if pipeline and ticket.snapshot_id:
+            snapshot = store.get_record("market_snapshot", ticket.snapshot_id, MarketSnapshot)
+            deadline = pipeline.share_review_deadline(snapshot, now)
+            if deadline:
+                try:
+                    fresh = pipeline.collect(snapshot.ticker, purpose="pricing")
+                    now = runtime.context.review_clock()
+                    new_deadline = pipeline.share_review_deadline(fresh.snapshot, now)
+                    if (
+                        fresh.report.usable_for_pricing
+                        and new_deadline
+                        and now < deadline
+                        and fresh.snapshot.ticker == ticket.ticker
+                        and fresh.snapshot.underlying.ask == ticket.limit_price
+                    ):
+                        deadline = min(deadline, new_deadline, now + timedelta(minutes=2))
+                    else:
+                        deadline = None
+                except Exception:
+                    # A provider failure cannot authorize a previously priced draft.
+                    deadline = None
+        if deadline is None:
+            decision = "rejected"
+            store.audit("share_review_expired", {"ticket_id": ticket.id})
     store.record_approval(ticket, decision, expires_at=deadline, now=now)
     if runtime.context.journal_dir is not None:
         write_journal(runtime.context.journal_dir, ticket, store, state.get("evidence_ids", []))

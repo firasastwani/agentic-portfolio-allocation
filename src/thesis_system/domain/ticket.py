@@ -87,6 +87,15 @@ class Ticket(BaseModel):
         default=None, exclude_if=lambda v: v is None
     )
 
+    @property
+    def reviewable(self) -> bool:
+        return (
+            self.decision.outcome in {"proceed", "proceed_modified"}
+            and self.structure is not None
+            and self.limit_price is not None
+            and self.limit_price > 0
+        )
+
     def content_hash(self) -> str:
         """Hash that an approval is bound to; any edit to the ticket invalidates it."""
         return hashlib.sha256(self.model_dump_json().encode()).hexdigest()

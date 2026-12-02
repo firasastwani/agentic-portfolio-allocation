@@ -6,6 +6,7 @@ from langgraph.runtime import Runtime
 
 from thesis_system.domain.thesis import Thesis
 from thesis_system.graph.state import RunContext, RunState
+from thesis_system.market_data.pipeline import ClosedSnapshotUnavailable
 
 
 class MarketDataValidationFailed(RuntimeError):
@@ -38,6 +39,8 @@ def fetch_market_data(state: RunState, runtime: Runtime[RunContext]) -> RunState
         return {"preflight_reason": "Market snapshot unavailable. Refresh market data."}
     try:
         collected = ctx.market_data.collect(ticker, purpose="pricing")
+    except ClosedSnapshotUnavailable:
+        return {"closed_session": True, "preflight_reason": "Market snapshot unavailable."}
     except Exception as error:
         # Provider SDKs have different exception types. Never expose their raw payloads.
         return {"preflight_reason": f"Refresh unavailable market data ({type(error).__name__})."}
@@ -72,6 +75,6 @@ def fetch_market_data(state: RunState, runtime: Runtime[RunContext]) -> RunState
     except (KeyError, OSError, ValueError):
         return {
             **updates,
-            "preflight_reason": "Market archive unavailable or inconsistent. Refresh market data."
+            "preflight_reason": "Market archive unavailable or inconsistent. Refresh market data.",
         }
     return updates

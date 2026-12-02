@@ -255,6 +255,11 @@ class WebullMarketData:
                     return None
             if bar_time.astimezone(UTC).date() != day.date():
                 continue
+            # Webull daily bars are forward-adjusted. Treat time only as a bar label;
+            # the exchange calendar independently supplies the valuation instant.
+            # https://developer.webull.com/apis/docs/reference/historical-bars/
+            if bar_time > closes_at:
+                return None
             keys = ("low", "open", "high", "close")
             if any(isinstance(row.get(k), bool) for k in keys):
                 return None

@@ -224,6 +224,8 @@ def save(
             status="valid",
         )
     stage = state.get("approval") or ("ticket review" if state.get("ticket_id") else "claim review")
+    if state.get("closed_session"):
+        stage = "analysis unavailable" if state.get("preflight_reason") else "research complete"
     context = (
         f"# {thesis_id}\n\n{state['raw_thesis']}\n\nRun {thread}\n"
         f"\nStage: {stage}\nEvidence packets: {len(packets)}\n"

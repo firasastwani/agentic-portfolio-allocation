@@ -11,7 +11,7 @@ from thesis_system.replay import ReplayCase
 from thesis_system.tui import ThesisApp
 
 
-def test_thesis_run_through_approval(tmp_path: Path) -> None:
+def test_unpriced_thesis_finishes_without_approval(tmp_path: Path) -> None:
     config = REPO_ROOT / "config"
     app = ThesisApp(
         Settings(tmp_path / "ws", config / "risk.toml", config / "app.toml"),
@@ -35,7 +35,7 @@ def test_thesis_run_through_approval(tmp_path: Path) -> None:
     transcript = asyncio.run(scenario())
     assert '"results": {}' in transcript
     assert "Outcome: wait" in transcript
-    assert "Run finished: approved, placed: not_placed." in transcript
+    assert "No ticket is awaiting review" in transcript and "approve or reject?" not in transcript
 
 
 def test_replay_claim_revision_market_gate_and_journal(tmp_path: Path) -> None:
@@ -64,12 +64,12 @@ def test_replay_claim_revision_market_gate_and_journal(tmp_path: Path) -> None:
 
     transcript = asyncio.run(scenario())
     assert "Outcome: wait" in transcript
-    assert "Run finished: approved, placed: not_placed." in transcript
+    assert "No ticket is awaiting review" in transcript and "approve or reject?" not in transcript
     (journal,) = (workspace / "journal").glob("*.md")
     body = journal.read_text()
     assert "fixture:earnings-q3" in body
     assert "placed: not_placed" in body
-    assert "approved" in body
+    assert "approved" not in body
     (report,) = (workspace / "snapshots/market").glob("*.validation.json")
     assert "option_open_interest_too_low" in report.read_text()
 
@@ -139,11 +139,12 @@ def test_share_draft_and_planted_flaws(tmp_path: Path, scenario: str, outcome: s
     assert f"Outcome: {outcome}" in transcript.splitlines()
     assert "placed: not_placed" in transcript
     assert "No new review reminders." in transcript
-    assert len(list((tmp_path / "journal/reviews").glob("*.md"))) == 1
+    expected = int(outcome != "wait")
+    assert len(list((tmp_path / "journal/reviews").glob("*.md"))) == expected
     with app.context.store._connect() as connection:
         assert connection.execute(
             "SELECT count(*) FROM audit_event WHERE kind='review_due'"
-        ).fetchone() == (1,)
+        ).fetchone() == (expected,)
     if outcome == "proceed":
         assert "Max loss: 151" in transcript
         assert "5 shares at limit 100" in transcript
@@ -271,7 +272,9 @@ def test_offline_resume_at_ticket(
             if a["kind"] == "ticket" and a["status"] != "superseded"
         ]
         assert updated["thread"] == manifest["thread"] and active_ticket != ticket
-        assert reopened.context.store.latest_review(active_ticket) == "rejected"
+        assert reopened.context.store.latest_review(active_ticket) == (
+            None if change == "fresh_quote" else "rejected"
+        )
         assert reopened.context.store.latest_review(ticket) is None
         assert [a["id"] for a in updated["artifacts"] if a["kind"] == "evidence"] == [
             a["id"] for a in manifest["artifacts"] if a["kind"] == "evidence"
