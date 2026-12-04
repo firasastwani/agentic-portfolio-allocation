@@ -130,6 +130,10 @@ This is the revised flow from the brief: parse claims, parallel fan-out, quant, 
 Step 1 (sequential)  orchestrator.parse_thesis
                      -> claims, each with what would confirm or invalidate it
                      -> claims shown to Firas, who can edit them before work starts (added)
+Step 1.5 (deterministic preflight)
+                     -> validate the ticker/instrument universe, snapshot availability and
+                        freshness, hard liquidity filters, and basic risk eligibility
+                     -> a hard failure returns typed wait/no-trade and skips downstream model calls
 Step 2 (parallel, read-only)
                      market data agent | research agent | macro agent | portfolio agent
                      (stale or inconsistent market data ends the run with an explanation)
@@ -244,18 +248,17 @@ maintained as the reusable foundation for future work.
 - **Specialized suite** (`quant_tools/library/specialized/`): thin, purpose-built tools for a
 particular structure, market convention, or analytical situation. A specialized tool composes
 or configures a compatible general-suite tool when one exists, adding the full logic genuinely
-specific to its problem. When no compatible generalizable outline exists, it may be built,
-gated, and used immediately with `pending_generalization` status; the agent then develops and
-gates that reusable foundation after the initial result is persisted, and refactors the
-specialized tool onto it. Its narrower applicability, assumptions, and dependencies must be
+specific to its problem. Its narrower applicability, assumptions, and dependencies must be
 explicit in the registry.
 
 The agent searches the general suite first, then applicable specialized tools. If existing general
 tools can solve the request through composition or configuration, it builds a specialized tool on
-that foundation. If no compatible generalizable outline exists, it builds, gates, and uses the
-specialized tool first, then asynchronously builds and gates the smallest stable general primitive
-and refactors the specialized composition. Do not duplicate a general capability in a specialized
-tool once a compatible foundation exists.
+that foundation. If no compatible general primitive exists, it builds, gates, and uses the
+specialized tool first, then enqueues a durable generalization job after the initial result is
+persisted. That job must extract, gate, and promote the smallest stable general primitive, then
+refactor and retest the specialized composition against it. A specialized tool does not need a
+second use before this work begins; first use establishes that a missing primitive should exist.
+Do not duplicate a general capability in a specialized tool once a compatible foundation exists.
 
 This split is also a token-efficiency policy: reuse concise, validated primitives and saved
 specialized compositions rather than regenerating code or loading unrelated tool detail. Registry
@@ -265,7 +268,7 @@ searchable so the agent can select the smallest sufficient context.
 ### 7.4 Workflow (search → reuse or build → test → save)
 
 1. **Search first.** The agent searches the registry by name, description, tier, input/output signature, dependencies, and assumptions. If a suitable tool exists, it reuses it.
-2. **Build if missing.** The agent chooses the appropriate tier. It adds a general tool only for a recurring capability with a stable interface; otherwise, it writes the smallest safe specialized composition in the scratch area (`quant_tools/scratch/`, gitignored), one module per tool. Tool logic must not embed run-specific facts such as a ticker, date, chain, or thesis direction. Each tool has a docstring stating its tier, inputs, outputs, units, assumptions, dependencies, domain/boundary behavior, and known limits, plus its own tests. It remains focused rather than accumulating unrelated speculative features.
+2. **Build if missing.** The agent searches for a compatible general primitive before writing the smallest safe specialized composition in the scratch area (`quant_tools/scratch/`, gitignored), one module per tool. If no compatible primitive exists, it gates and uses the specialized tool for the immediate case, records a durable generalization job, and later promotes the extracted general primitive only after that primitive independently passes the gate. Tool logic must not embed run-specific facts such as a ticker, date, chain, or thesis direction. Each tool has a docstring stating its tier, inputs, outputs, units, assumptions, dependencies, domain/boundary behavior, and known limits, plus its own tests. It remains focused rather than accumulating unrelated speculative features.
 3. **Test in the sandbox.** The tool and its tests run in the Docker sandbox against the testing gate (7.6).
 4. **Save only after passing.** A passing tool is committed to its tier under `quant_tools/library/`, added to the registry, and becomes reusable. Untested or failing tools stay in scratch and cannot feed a ticket.
 5. **Flag for review.** Newly saved tools are flagged `unreviewed` for Firas to skim (7.8).
@@ -313,7 +316,7 @@ Firas chose automatic saving once the gate passes, with tools flagged for him to
 
 ### 7.9 Versioning and provenance
 
-Each result records the tool id, version, content hash, and git commit that produced it, so a past recommendation can be reproduced and audited. The brief's warning stands: **a buggy tool that is saved and then trusted is worse than rewriting each time.** That is why the gate is mandatory and demotion propagates.
+Each result records the tool id, version, content hash, and git commit that produced it, so a past recommendation can be reproduced and audited. A thesis workspace records a pinned reference to that immutable version; it never copies tool source or points to an unversioned “current” tool. A local symbolic link to the saved version is permitted as a convenience, but the manifest's id, version, content hash, and library path are authoritative. Before every sandbox run, the host resolves the reference, verifies the hash, and verifies that the resolved path remains within `quant_tools/library/`; the library is mounted read-only. A later canonical replacement therefore cannot change a historical thesis result. The brief's warning stands: **a buggy tool that is saved and then trusted is worse than rewriting each time.** That is why the gate is mandatory and demotion propagates.
 
 ### 7.10 Instrument comparison (added; answers brief open question 2)
 
@@ -613,60 +616,104 @@ not an agent, enforces the following policies.
 1. **Deterministic preflight before expensive fan-out.** After thesis parsing and before research,
 
    macro, quant, critic, or decision calls, validate the ticker/instrument universe, snapshot
-    availability and freshness, hard liquidity filters, and basic risk eligibility. A hard failure
-    returns the typed `wait` or `no trade` form with its blocking reason; it does not trigger
-    downstream model calls. This preflight never substitutes for the full validation required for
-    a recommendation.
-2. **Claim-scoped, file-backed evidence packets.** Full source evidence remains in its durable
+     availability and freshness, hard liquidity filters, and basic risk eligibility. A hard failure
+     returns the typed `wait` or `no trade` form with its blocking reason; it does not trigger
+     downstream model calls. This preflight never substitutes for the full validation required for
+     a recommendation.
+2. **Claim-scoped, thesis-local evidence packets.** Full source evidence remains in its durable
 
-   record store. During an active conversation, the host writes compact, claim-specific Markdown
-    packets under `workspace/session_context/<run_id>/`: source IDs, short findings, timestamps,
-    direction, and confidence. Agents receive only packets for the claims they are evaluating and
-    can retrieve a source excerpt by ID when necessary. These files are derived context caches,
-    not authority records, and are deleted when the conversation ends or the workspace retention
-    job prunes them.
+   record store. The host writes compact, claim-specific Markdown packets under the active thesis
+     workspace: `workspace/theses/<thesis_id>/evidence/`. They hold source IDs, short findings,
+     timestamps, direction, and confidence. Agents receive only packets for the claims they are
+     evaluating and can retrieve a source excerpt by ID when necessary. These files are derived
+     context caches, not authority records, and are retained with the thesis so a resumed chat can
+     reuse and revalidate them without redoing completed work.
 3. **Incremental critic and decision context.** The critic receives the eligible candidate set
 
    and claim packets needed to challenge it. The decision receives the candidate table, claim
-    ledger, and complete objection ledger, plus evidence detail cited by a material objection or
-    otherwise needed to decide. It can retrieve further cited evidence by ID. Neither agent is
-    given the entire research bundle by default.
+     ledger, and complete objection ledger, plus evidence detail cited by a material objection or
+     otherwise needed to decide. It can retrieve further cited evidence by ID. Neither agent is
+     given the entire research bundle by default.
 4. **Option-chain context is filtered by default, complete by request.** The host applies
 
    deterministic quote-age, liquidity, expiry, allowed-structure, and other hard filters before
-    preparing model context. It persists the full chain and all exclusions for audit, while the
-    quant and decision agents initially see eligible candidates and concise exclusion summaries.
-    Both agents have an authorized, provenance-logged host tool call to inspect the full validated
-    chain—or a requested strike/expiry slice—when they judge it necessary. This is deterministic
-    retrieval, not a sub-agent: the model selects the scope, while host code validates the request,
-    reads the immutable snapshot, paginates or slices the response, and returns only matching
-    records. The prompt must state that this capability exists; it must not imply that the initial
-    filtered context is complete.
+     preparing model context. It persists the full chain and all exclusions for audit, while the
+     quant and decision agents initially see eligible candidates and concise exclusion summaries.
+     Both agents have an authorized, provenance-logged host tool call to inspect the full validated
+     chain—or a requested strike/expiry slice—when they judge it necessary. This is deterministic
+     retrieval, not a sub-agent: the model selects the scope, while host code validates the request,
+     reads the immutable snapshot, paginates or slices the response, and returns only matching
+     records. The prompt must state that this capability exists; it must not imply that the initial
+     filtered context is complete.
 5. **Folder-backed portfolio state and startup diff.** `workspace/portfolio_state/` holds the
 
    latest normalized broker portfolio snapshot and a deterministic diff history. At startup, the
-    host fetches fresh broker state, writes the new snapshot, diffs it against the prior one, and
-    recomputes only the dependent portfolio calculations affected by changed holdings, cash, tax
-    lots, or fills (such as concentration and overlap). The broker remains the authority; the
-    folder is a private local cache and audit aid. Reconciliation after execution updates the same
-    state so the next startup has a reliable baseline.
+     host fetches fresh broker state, writes the new snapshot, diffs it against the prior one, and
+     recomputes only the dependent portfolio calculations affected by changed holdings, cash, tax
+     lots, or fills (such as concentration and overlap). The broker remains the authority; the
+     folder is a private local cache and audit aid. Reconciliation after execution updates the same
+     state so the next startup has a reliable baseline.
 6. **Bounded quant build and repair loops.** For each failed gate, return compact structured
 
    diagnostics—test names, failure values, coverage summary, and mutation survivors—rather than
-    raw logs. Cache gate results by tool content hash, cap repair attempts, and return a typed
-    blocked/no-recommendation result once the cap is reached. An unchanged tool never reruns its
-    full gate merely because a later thesis reused it.
+     raw logs. Cache gate results by tool content hash, cap repair attempts, and return a typed
+     blocked/no-recommendation result once the cap is reached. An unchanged tool never reruns its
+     full gate merely because a later thesis reused it.
 7. **Schema-level output budgets.** Typed schemas impose field-level caps for rationale length,
 
    citation count, evidence excerpts, and repeated explanation. Agents exchange record IDs and
-    concise findings rather than duplicating source prose. A host validator rejects or truncates
-    excess nonessential prose without removing required evidence IDs or safety fields.
+     concise findings rather than duplicating source prose. A host validator rejects or truncates
+     excess nonessential prose without removing required evidence IDs or safety fields.
 8. **Measure avoided work, not only token totals.** In addition to the metrics in 14.1, record
 
    preflight-blocked runs, downstream calls avoided, evidence tokens per claim, option-chain rows
-    filtered before model context, full-chain inspection calls, portfolio calculations reused after
-    startup diffs, quant repair attempts, and gate-cache hits. The TUI reports these by stage so
-    optimizations are kept only when they save cost or latency without reducing evaluation quality.
+     filtered before model context, full-chain inspection calls, portfolio calculations reused after
+     startup diffs, quant repair attempts, and gate-cache hits. The TUI reports these by stage so
+     optimizations are kept only when they save cost or latency without reducing evaluation quality.
+
+### 14.3 Thesis-local workspaces and cache scope (added)
+
+The unit of retained analytical context is a thesis, not the application globally. A new chat
+creates a new `thesis_id` and a fresh workspace; reopening that thesis resumes its own research
+and working context. A user may explicitly import a prior artifact into a new thesis, but no
+thesis-specific conclusion, macro interpretation, candidate ranking, or decision rationale is
+silently inherited from another thesis.
+
+```text
+workspace/theses/<thesis_id>/
+  manifest.json       # artifact index, dependency graph, freshness and validity status
+  context.md          # concise, current working summary for resumption
+  evidence/           # claim-scoped Markdown packets and source references
+  macro/              # profile, observations, prior briefs, and delta updates
+  snapshots/          # immutable market and portfolio snapshots used by this thesis
+  quant/              # tool references, run records, and candidate tables
+  decisions/          # objections, decisions, and ticket drafts
+```
+
+Every retained artifact records its creation and `as_of` times, dependency/source IDs, freshness
+policy, invalidating events, and status (`valid`, `needs_revalidation`, `stale`, or
+`superseded`). On resumption, the host loads the thesis manifest and `context.md`, refreshes
+always-live inputs such as quotes and option chains, revalidates dependent artifacts, computes a
+small delta packet, and reruns only the affected steps. Stable thesis research and valid prior
+work are reused; an old narrative never becomes current merely because it is present on disk.
+
+Macro context follows the same scope. The host resolves a thesis-specific macro profile from the
+ticker's sector, geography, instrument, and horizon, then stores its observations, synthesis, and
+freshness/invalidation rules only under that thesis's `macro/` directory. A resumed financials
+thesis can revalidate its rate, credit, and funding modules without repeating settled work; a new
+biotech thesis starts with its own regulatory, funding, and risk-appetite requirements rather than
+inheriting a bank-oriented macro narrative.
+
+Global reuse of analytical material is limited to resources whose validity is independent of a
+thesis: immutable raw provider data subject to its normal data-cache rules, reference cases, and
+the gated quant-tool library. Separately, the globally maintained portfolio-state cache is an
+operational record of the current account, not reusable thesis analysis; it remains subject to its
+own startup-diff and broker-authority rules in 14.2. The thesis workspace stores references to
+global resources rather than copies. In particular, `quant/tool_refs.json` pins each used tool's
+id, version, content hash, and library path. An optional local symlink may expose that exact
+immutable version for ergonomics, but it is never used as unverified authority and it must not
+point at a mutable canonical alias. This keeps cross-thesis generalization where it is useful
+while preventing stale or irrelevant analytical context from leaking into a new investigation.
 
 ## 15. Rollout: recommend-only first
 
@@ -770,7 +817,7 @@ The brief's phases come first. Later phases are added.
 | --- | --- |
 | Parquet + DuckDB | Historical prices, corporate actions, earnings dates, chain snapshots. No database server. |
 | Markdown + git | Trade journal, `memory.md`, reports (in `workspace/`, its own private repo, gitignored by the code repo). Also the quant tool index (`quant_tools/INDEX.md`). |
-| Private workspace folders | Run-local Markdown evidence packets in `workspace/session_context/` (retention-pruned) and normalized snapshots/diffs in `workspace/portfolio_state/`. These are derived caches, never the authority for broker state or evidence. |
+| Private workspace folders | Thesis-local research/context caches under `workspace/theses/`, including Markdown evidence packets, macro briefs, snapshots, quant runs, and manifests; plus normalized snapshots/diffs in `workspace/portfolio_state/`. These are derived caches, never the authority for broker state or evidence. |
 | Python files in the repo | Saved quant tools (`quant_tools/library/`) |
 | SQLite (single file) | LangGraph checkpoints, tickets, approvals, execution events, alert state, and the append-only audit log. This is a file, not a server, and holds the records that need transactions and idempotency. |
 
@@ -794,10 +841,10 @@ The brief's phases come first. Later phases are added.
 
 ### 19.1 Conversational memory
 
-- `workspace/memory.md` holds stable goals, preferences, active theses with status and review dates, open questions, and recent decision summaries with source IDs.
+- `workspace/memory.md` holds only stable goals, preferences, workflow settings, active-thesis status and review dates, open questions, and explicit artifact pointers. It does not hold reusable evidence synthesis, macro conclusions, candidate rankings, decision rationale, or other thesis analysis.
 - Firas can read and edit it directly.
 - It is never the authority for holdings, prices, limits, approvals, orders, or credentials.
-- Before each run, the orchestrator loads relevant excerpts into a bounded context packet.
+- Before each run, the orchestrator loads only the relevant stable preferences, workflow settings, and status/pointer excerpts into a bounded context packet. It loads analytical material only from the active thesis workspace or through an explicit artifact import.
 - Agents may propose focused edits, which record source and time and preserve user-written sections.
 - TUI commands: `memory show`, `memory edit`, `memory history`.
 
@@ -867,3 +914,19 @@ From the owner question rounds (November 30, 2026):
 - **Data budget:** $0 beyond Webull.
 - **Limits:** maximum loss per idea of 10% of equity (shares at 30% of notional); no per-name cap or warning.
 - **Exits:** scheduled, notify-only alerts by email, plus an on-demand `review` command.
+
+## Textual conversation and session UX
+
+1. Persist ordered turns per thesis. Gather clarification replies in the composer, bound the dialogue sent to the parser, and show the assembled thesis for editing before claim confirmation.
+2. Render public provider text deltas in a transient active response. Show named stages for structured work. On error or cancellation, discard unfinished output and retain the last confirmed state.
+3. Support keyboard and slash navigation for new and saved chats. Record provider-reported usage once per completed request and aggregate it by session across restarts. Distinguish missing fields from reported zeros.
+4. Keep a scrollable transcript and a reachable composer, help and status on small terminals. Verify clarification, session switching, incremental display and cancellation with recorded events and headless Textual tests. Run the offline suite, Ruff and mypy.
+
+Adapt OpenAI Codex interaction patterns in native Textual widgets. ChatWidget flushes its active cell to history on completion, and the resume picker filters session metadata and opens the selected thread with Enter. Use these patterns for the active response, keyboard picker and compact status. [ChatWidget](https://github.com/openai/codex/blob/main/codex-rs/tui/src/chatwidget.rs) · [Resume picker](https://github.com/openai/codex/blob/main/codex-rs/tui/src/resume_picker.rs)
+
+Filter slash-command hints by the composer prefix and place transient task status above the composer. [Command popup](https://github.com/openai/codex/blob/main/codex-rs/tui/src/bottom_pane/command_popup.rs) · [Status indicator](https://github.com/openai/codex/blob/main/codex-rs/tui/src/status_indicator_widget.rs)
+
+## 2026-12-02 · Terminal interaction and clarification modes
+
+- Use the full terminal width for conversation, composer, and footer. Terminal paste preserves multiline drafts until Enter. F4 copies selected output, the current notebook section, or the latest answer. Local macOS uses pbcopy. Other terminals can accept OSC 52 or use native selection and Copy.
+- Use /mode before submitting a thesis or during claim review to switch between Relaxed (default) and Hands-on. Reopening a saved chat restores its mode. Relaxed proceeds with labeled assumptions for minor uncertainties. Hands-on can offer a consequential optional question. Enter a numbered choice, write your own answer, or use /skip to start research with the displayed assumptions. Required ambiguities still need an answer or /edit. Research confirmation does not approve a ticket.

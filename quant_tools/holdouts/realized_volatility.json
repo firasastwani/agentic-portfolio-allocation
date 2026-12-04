@@ -1,0 +1,23 @@
+{
+  "description": "Sample standard deviation of successive log returns times sqrt(sessions_per_year). Second path returns +ln(2), -ln(2).",
+  "cases": [
+    {
+      "payload": {
+        "closes": [
+          100,
+          200,
+          100
+        ],
+        "sessions_per_year": 252
+      },
+      "expected": {
+        "volatility": 15.561115609581902
+      },
+      "tolerances": {
+        "volatility": {
+          "absolute": 1e-9
+        }
+      }
+    }
+  ]
+}

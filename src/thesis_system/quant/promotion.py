@@ -1,5 +1,6 @@
 """Host-owned promotion of a gated scratch tool into the reusable quant library."""
 
+import hashlib
 import os
 import shutil
 from pathlib import Path
@@ -13,6 +14,7 @@ from thesis_system.quant.registry import (
     entries,
     rebuild_index,
 )
+from thesis_system.quant.versions import retain_version
 from thesis_system.storage import Store
 
 SCRATCH_ROOT = LIBRARY_ROOT.parent / "scratch"
@@ -75,10 +77,13 @@ def promote_candidate(
         raise ValueError("Gate result is not bound to this exact scratch candidate")
 
     candidate_entry = _candidate_entry(candidate, scratch_root)
+    if candidate_entry.content_hash != gate.candidate_hash:
+        raise ValueError("Candidate contents differ from the passing gate")
     if candidate_entry.status != "unreviewed":
         raise ValueError("Newly promoted tools must be marked unreviewed")
     current = {entry.id: entry for entry in entries(library_root)}
     prior = current.get(candidate_entry.id)
+    destination = library_root / candidate_entry.tier / candidate.name
     if prior is not None:
         if prior.tier != candidate_entry.tier or candidate_entry.version <= prior.version:
             raise ValueError("A replacement must retain tier and increase its version")
@@ -104,6 +109,11 @@ def promote_candidate(
     previous_source = destination.read_bytes() if destination.exists() else None
     try:
         shutil.copyfile(candidate, temporary)
+        if hashlib.sha256(temporary.read_bytes()).hexdigest() != gate.candidate_hash:
+            raise ValueError("Candidate changed during promotion")
+        if prior is not None and previous_source is not None:
+            retain_version(library_root, prior.content_hash, previous_source)
+        retain_version(library_root, gate.candidate_hash, temporary.read_bytes())
         os.replace(temporary, destination)
         rebuild_index(library_root=library_root, index_path=index_path)
         promoted = next(entry for entry in entries(library_root) if entry.id == candidate_entry.id)
@@ -121,6 +131,7 @@ def promote_candidate(
             "content_hash": promoted.content_hash,
             "tier": promoted.tier,
             "gate_evidence_hash": gate.evidence_hash,
+            "verified_verticals": gate.verified_verticals,
         }
         store.audit("tool_promoted", payload)
         if prior is not None and promoted.canonical:

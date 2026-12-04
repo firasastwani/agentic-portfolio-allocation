@@ -1,5 +1,6 @@
 """Immutable on-disk archive for live quotes and option chains used by a recommendation."""
 
+import hashlib
 import os
 from datetime import datetime
 from pathlib import Path
@@ -25,6 +26,20 @@ class SnapshotArchive:
     def __init__(self, workspace: Path) -> None:
         self._root = workspace / "snapshots" / "market"
         self._root.mkdir(parents=True, exist_ok=True)
+
+    def verify(self, snapshot: MarketSnapshot, report: MarketDataValidationReport) -> str:
+        if Path(snapshot.id).name != snapshot.id or report.snapshot_id != snapshot.id:
+            raise ValueError("Invalid archive reference")
+        body = (self._root / f"{snapshot.id}.json").read_bytes()
+        validation = (self._root / f"{snapshot.id}.validation.json").read_bytes()
+        record = ValidationArchiveRecord.model_validate_json(validation)
+        if (
+            MarketSnapshot.model_validate_json(body) != snapshot
+            or record.snapshot_id != snapshot.id
+            or record.report != report
+        ):
+            raise ValueError("Archived snapshot or validation differs from stored record")
+        return hashlib.sha256(body + b"\x00" + validation).hexdigest()
 
     def save(self, snapshot: MarketSnapshot) -> Path:
         """Write once; an existing snapshot ID must have identical content."""

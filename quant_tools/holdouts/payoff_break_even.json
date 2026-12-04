@@ -1,0 +1,25 @@
+{
+  "description": "Long options. Premium per share, fees total currency. Recover full debit at expiration.",
+  "cases": [
+    {
+      "payload": {
+        "right": "put",
+        "strike": 90,
+        "limit_price": 3,
+        "fees": 4,
+        "quantity": 2,
+        "multiplier": 50
+      },
+      "expected": {
+        "break_even": 86.96,
+        "maximum_debit": 304
+      },
+      "tolerances": {
+        "maximum_debit": {"absolute": 1e-8},
+        "break_even": {
+          "absolute": 1e-8
+        }
+      }
+    }
+  ]
+}

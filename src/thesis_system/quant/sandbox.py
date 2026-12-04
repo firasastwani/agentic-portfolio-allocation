@@ -6,9 +6,11 @@ the host before use.
 """
 
 import json
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 DEFAULT_OUTPUT_LIMIT_BYTES = 1_000_000
@@ -53,6 +55,34 @@ def run_in_sandbox(
     *,
     image: str,
     output_limit_bytes: int = DEFAULT_OUTPUT_LIMIT_BYTES,
+    dependencies: dict[str, bytes] | None = None,
+) -> dict[str, Any]:
+    with TemporaryDirectory(prefix="quant-deps-") as directory:
+        mounts = []
+        for name, source in (dependencies or {}).items():
+            if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", name):
+                raise SandboxConfigurationError("Invalid dependency identifier")
+            file = Path(directory) / f"quantdep_{name}.py"
+            file.write_bytes(source)
+            mounts.extend(["--mount", f"type=bind,src={file},dst=/deps/{file.name},readonly"])
+        return _run(
+            entrypoint,
+            input_files,
+            limits,
+            image=image,
+            output_limit_bytes=output_limit_bytes,
+            dependency_mounts=mounts,
+        )
+
+
+def _run(
+    entrypoint: Path,
+    input_files: list[Path],
+    limits: SandboxLimits,
+    *,
+    image: str,
+    output_limit_bytes: int,
+    dependency_mounts: list[str],
 ) -> dict[str, Any]:
     """Run an agent-written Python entrypoint in a locked-down Docker container.
 
@@ -73,7 +103,7 @@ def run_in_sandbox(
 
     mounts = [
         "--mount",
-        f"type=bind,src={tool.parent},dst=/tool,readonly",
+        f"type=bind,src={tool},dst=/tool/{tool.name},readonly",
     ]
     input_arguments: list[str] = []
     for index, input_file in enumerate(inputs):
@@ -93,6 +123,7 @@ def run_in_sandbox(
     command = [
         "docker",
         "run",
+        "--pull=never",
         "--rm",
         "--network",
         "none",
@@ -116,6 +147,9 @@ def run_in_sandbox(
         "--workdir",
         "/scratch",
         *mounts,
+        *dependency_mounts,
+        "--env",
+        "PYTHONPATH=/deps",
         _pinned_image(image),
         "sh",
         "-c",

@@ -1,8 +1,11 @@
 # Hard risk limits enforced by the orchestrator (plan section 9).
 # No model output can change these values. Bump `version` on every change.
-version = 1
+version = 4
 
 [limits]
+vertical_fee_per_leg = 1.0 # USD fee provision per leg per spread unit, not a broker quote
+portfolio_max_age_seconds = 120
+material_haircut_pct = 50 # per unresolved material objection, round down to whole units
 max_loss_pct_equity = 0.10        # maximum loss per idea, as a fraction of account equity
 share_loss_fraction = 0.30        # shares count this fraction of notional as their maximum loss
 share_stress_loss_fraction = 0.50 # stress figure shown on share tickets (gaps can exceed 30%)

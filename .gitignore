@@ -15,3 +15,6 @@ quant_tools/scratch/
 
 .env
 .DS_Store
+/.replay-workspace/
+/quant_tools/.build.lock
+/quant_tools/.generalization.lock

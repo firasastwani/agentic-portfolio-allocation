@@ -37,7 +37,9 @@ class UsEquityMarketCalendar:
             raise ValueError("now must include a timezone")
 
         instant = now.astimezone(UTC)
-        session = self._calendar.minute_to_session(instant, direction="previous")
+        session = self._calendar.minute_to_session(
+            instant.replace(second=0, microsecond=0), direction="previous"
+        )
         session_date = session.date()
         opens_at = self._calendar.session_open(session).to_pydatetime()
         closes_at = self._calendar.session_close(session).to_pydatetime()

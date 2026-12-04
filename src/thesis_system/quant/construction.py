@@ -30,6 +30,7 @@ class ConstructionContext(BaseModel):
     candidate_path: str
     dependencies: ToolBuildContextPacket
     mode: Literal["build", "repair"]
+    predecessor: ToolBuildContextPacket | None = None
 
 
 def prepare_construction(

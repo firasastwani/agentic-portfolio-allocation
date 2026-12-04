@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from typing import get_args
 
@@ -11,6 +12,7 @@ from thesis_system.config import (
     ModelSpec,
     QuantSandboxConfig,
     load_app_config,
+    load_app_environment,
 )
 from thesis_system.errors import ConfigError
 from thesis_system.models import chat_model, model_spec
@@ -75,3 +77,28 @@ def test_webull_credentials_required_and_masked(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("WEBULL_APP_SECRET", "s3cret")
     creds = WebullCredentials.from_env()
     assert "s3cret" not in repr(creds)
+
+
+@pytest.mark.parametrize(
+    ("local", "expected"),
+    [
+        ("fixture-project", "fixture-project"),
+        ("", "fixture-shell"),
+        ("   ", "fixture-shell"),
+        (None, "fixture-shell"),
+    ],
+)
+def test_app_environment_key_precedence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, local: str | None, expected: str
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-shell")
+    monkeypatch.setenv("THESIS_WORKSPACE", "shell-workspace")
+    monkeypatch.delenv("THESIS_RISK_CONFIG", raising=False)
+    if local is not None:
+        (tmp_path / ".env").write_text(
+            f'OPENAI_API_KEY="{local}"\nTHESIS_WORKSPACE=file-workspace\nTHESIS_RISK_CONFIG=file-risk\n'
+        )
+    load_app_environment(tmp_path)
+    assert os.environ["OPENAI_API_KEY"] == expected
+    assert os.environ["THESIS_WORKSPACE"] == "shell-workspace"
+    assert os.getenv("THESIS_RISK_CONFIG") == ("file-risk" if local is not None else None)

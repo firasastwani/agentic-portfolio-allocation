@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import pytest
@@ -6,7 +6,6 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from thesis_system.agents.market_data import MarketDataValidationFailed
 from thesis_system.agents.thesis_parser import ThesisParse
 from thesis_system.config import RiskConfig
 from thesis_system.domain import DataProvenance, MarketSnapshot, UnderlyingQuote
@@ -35,38 +34,59 @@ def _start(
     return graph, config, context, result
 
 
-def test_run_pauses_at_human_gate_with_persisted_draft_ticket(
-    store: Store, risk: RiskConfig
-) -> None:
+def test_wait_finishes_without_review(store: Store, risk: RiskConfig) -> None:
     *_, result = _start(store, risk)
-    assert "__interrupt__" in result
+    assert "__interrupt__" not in result
     ticket = store.get_ticket(result["ticket_id"])
     assert ticket is not None
     assert ticket.decision.outcome == "wait"
     assert store.latest_approval(ticket.id) is None
 
 
-@pytest.mark.parametrize(("answer", "approval"), [("reject", "rejected"), ("yes", "rejected")])
-def test_anything_but_approve_rejects(
-    store: Store, risk: RiskConfig, answer: str, approval: str
-) -> None:
+@pytest.mark.parametrize("answer", ["approve", "reject", "yes"])
+def test_wait_cannot_be_reviewed(store: Store, risk: RiskConfig, answer: str) -> None:
     graph, config, context, result = _start(store, risk)
     final = graph.invoke(Command(resume=answer), config, context=context)
-    assert final["approval"] == approval
-    assert store.latest_approval(result["ticket_id"]) == approval
-    assert "placed" not in final
+    assert "approval" not in final and "placed" not in final
+    ticket = store.get_ticket(result["ticket_id"])
+    assert ticket and store.latest_review(ticket.id) is None
+    with pytest.raises(ValueError, match="priced proceed"):
+        store.record_approval(ticket, "approved")
 
 
-def test_approval_in_recommend_only_mode_places_nothing(store: Store, risk: RiskConfig) -> None:
-    graph, config, context, result = _start(store, risk)
-    final = graph.invoke(Command(resume="approve"), config, context=context)
-    assert store.latest_approval(result["ticket_id"]) == "approved"
-    assert final["placed"] == "not_placed"
+def test_review_binding_and_expiry(store: Store, risk: RiskConfig) -> None:
+    *_, result = _start(store, risk)
+    ticket = store.get_ticket(result["ticket_id"])
+    assert ticket
+    now = datetime.now(UTC)
+    ticket.id = "priced_fixture"
+    ticket.decision.outcome = "proceed"
+    ticket.decision.objections = []
+    ticket.structure = "shares"
+    ticket.limit_price = 100
+    ticket.quantity = 1
+    store.save_ticket(ticket)
+    expires = now + timedelta(seconds=20)
+    modified = ticket.model_copy(update={"quantity": 10.0})
+    with pytest.raises(ValueError, match="exact persisted ticket"):
+        store.record_approval(modified, "approved", expires, now=now)
+    assert store.latest_approval(ticket.id, now=now) is None
+    store.record_approval(ticket, "approved", expires, now=now)
+    assert store.latest_approval(ticket.id, now=now) == "approved"
+    assert store.latest_approval(ticket.id, now=expires) is None
+    assert store.latest_review(ticket.id) == "approved"
+    with store._connect() as conn:
+        conn.execute("UPDATE approval SET expires_at=NULL")
+    assert store.latest_approval(ticket.id, now=now) is None
+    with store._connect() as conn:
+        conn.execute("UPDATE approval SET expires_at=?", (expires.isoformat(),))
+        conn.execute("UPDATE ticket SET body=?", (modified.model_dump_json(),))
+    assert store.latest_approval(ticket.id, now=now) is None
 
 
 class _InvalidMarketData:
     def collect(self, ticker: str, *, purpose: str) -> CollectedMarketData:
-        assert (ticker, purpose) == ("SNEX", "analysis")
+        assert (ticker, purpose) == ("SNEX", "pricing")
         at = datetime(2026, 11, 30, 15, 0, tzinfo=UTC)
         snapshot = MarketSnapshot(
             id="snapshot_invalid",
@@ -94,7 +114,7 @@ class _InvalidMarketData:
         )
 
 
-def test_invalid_market_snapshot_stops_graph_before_ticketing(
+def test_invalid_market_snapshot_persists_wait_before_research(
     store: Store, risk: RiskConfig
 ) -> None:
     graph = build_graph(InMemorySaver())
@@ -105,11 +125,13 @@ def test_invalid_market_snapshot_stops_graph_before_ticketing(
         thesis_parser=_StaticParser(),
     )
 
-    with pytest.raises(MarketDataValidationFailed, match="underlying_zero_bid"):
-        graph.invoke(
-            {"raw_thesis": "SNEX overreacted"},
-            {"configurable": {"thread_id": "invalid-market-data"}},
-            context=context,
-        )
-
+    result = graph.invoke(
+        {"raw_thesis": "SNEX overreacted"},
+        {"configurable": {"thread_id": "invalid-market-data"}},
+        context=context,
+    )
+    ticket = store.get_ticket(result["ticket_id"])
+    assert ticket and ticket.decision.outcome == "wait"
+    assert "underlying_zero_bid" in ticket.decision.what_would_change_mind
+    assert not {"research_result_id", "macro_result_id", "quant_result_ids"} & result.keys()
     assert store.get_record("market_snapshot", "snapshot_invalid", MarketSnapshot).ticker == "SNEX"
